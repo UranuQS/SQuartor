@@ -7,6 +7,7 @@ import com.squartor.reader.model.BookEntry
 import com.squartor.reader.model.BookFormat
 import com.squartor.reader.model.CloudSyncProvider
 import com.squartor.reader.model.CloudSyncSettings
+import com.squartor.reader.model.ReadingStyle
 import com.squartor.reader.model.S3ProviderPreset
 import java.io.File
 import java.time.Instant
@@ -620,5 +621,481 @@ class S3CloudSyncBackendTest {
         val recAfter = com.squartor.reader.ui.screens.OnlineComicUpdateStore.loadAll(context)["book_comic_1"]
         assertNotNull(recAfter)
         assertFalse("Remote seen watermark=42 must clear unseen badge for remoteCount=42", recAfter!!.hasUnseenUpdate())
+    }
+
+    @Test
+    fun s3ListObjectsV2AndWebDavPropfind_parseKeysSizesTimestampsAndPagination() {
+        val settings = CloudSyncSettings(
+            enabled = true,
+            provider = CloudSyncProvider.S3,
+            s3Preset = S3ProviderPreset.CLOUDFLARE_R2,
+            s3Endpoint = "https://acct.r2.cloudflarestorage.com",
+            s3Bucket = "my-bucket",
+            s3Region = "auto",
+            s3AccessKeyId = "ak",
+            s3SecretAccessKey = "sk",
+            s3PathPrefix = "SQuartor",
+            s3ForcePathStyle = true,
+        )
+        val target = S3CompatibleCloudSyncBackend.resolveS3ListTarget(
+            settings = settings,
+            prefix = "books/",
+            continuationToken = "tok+1/2=",
+            maxKeys = 500,
+        )
+        assertEquals("/my-bucket", target.canonicalUri)
+        assertEquals(
+            "continuation-token=tok%2B1%2F2%3D&list-type=2&max-keys=500&prefix=SQuartor%2Fbooks%2F",
+            target.canonicalQueryString,
+        )
+
+        val xml = """
+            <?xml version="1.0" encoding="UTF-8"?>
+            <ListBucketResult xmlns="http://s3.amazonaws.com/doc/2006-03-01/">
+              <Name>my-bucket</Name>
+              <IsTruncated>true</IsTruncated>
+              <NextContinuationToken>next-page-token-42</NextContinuationToken>
+              <Contents>
+                <Key>SQuartor/books/</Key>
+                <Size>0</Size>
+                <LastModified>2026-12-25T08:00:00.000Z</LastModified>
+              </Contents>
+              <Contents>
+                <Key>SQuartor/books/abc123.epub</Key>
+                <Size>1048576</Size>
+                <LastModified>2026-12-25T08:00:00.000Z</LastModified>
+              </Contents>
+              <Contents>
+                <Key>OtherPrefix/ignore.epub</Key>
+                <Size>999</Size>
+              </Contents>
+            </ListBucketResult>
+        """.trimIndent()
+        val page = S3CompatibleCloudSyncBackend.parseS3ListObjectsV2Xml(xml, stripPrefix = "SQuartor")
+        assertTrue(page.isTruncated)
+        assertEquals("next-page-token-42", page.nextContinuationToken)
+        assertEquals(1, page.objects.size)
+        assertEquals("books/abc123.epub", page.objects[0].relativePath)
+        assertEquals(1048576L, page.objects[0].sizeBytes)
+        assertNotNull(page.objects[0].lastModifiedMillis)
+
+        val davXml = """
+            <?xml version="1.0" encoding="utf-8"?>
+            <d:multistatus xmlns:d="DAV:">
+              <d:response>
+                <d:href>/dav/SQuartor/fonts/</d:href>
+                <d:propstat><d:prop><d:resourcetype><d:collection/></d:resourcetype></d:prop></d:propstat>
+              </d:response>
+              <d:response>
+                <d:href>/dav/SQuartor/fonts/my%20font.ttf</d:href>
+                <d:propstat>
+                  <d:prop>
+                    <d:getcontentlength>524288</d:getcontentlength>
+                    <d:getlastmodified>Fri, 25 Dec 2026 08:00:00 GMT</d:getlastmodified>
+                    <d:resourcetype/>
+                  </d:prop>
+                </d:propstat>
+              </d:response>
+            </d:multistatus>
+        """.trimIndent()
+        val davItems = WebDavCloudSyncBackend.parseWebDavPropfindXml(davXml, baseFolderPath = "/dav/SQuartor/")
+        assertEquals(1, davItems.size)
+        assertEquals("fonts/my font.ttf", davItems[0].relativePath)
+        assertEquals(524288L, davItems[0].sizeBytes)
+        assertNotNull(davItems[0].lastModifiedMillis)
+    }
+
+    @Test
+    fun phase2C_customEditedCovers_syncForLocalAndOnlineBooksWithUniqueCacheKeys() {
+        val context = RuntimeEnvironment.getApplication()
+        val tempRoot = File(context.cacheDir, "phase2c_covers_${System.nanoTime()}").apply { mkdirs() }
+        val storage = LinkedHashMap<String, ByteArray>()
+        val backend = object : CloudSyncBackend {
+            override val providerLabel: String = "FakeS3"
+            override fun testConnection(): CloudConnectionTestResult = CloudConnectionTestResult(true, "ok")
+            override fun headObject(relativePath: String): CloudObjectHead =
+                storage[relativePath]?.let { CloudObjectHead(true, it.size.toLong()) } ?: CloudObjectHead(false)
+            override fun getObject(relativePath: String): CloudObjectDownload? =
+                storage[relativePath]?.let { CloudObjectDownload(it) }
+            override fun putObject(relativePath: String, bytes: ByteArray, contentType: String, ifMatchEtag: String?): String {
+                storage[relativePath] = bytes.copyOf()
+                return "\"etag\""
+            }
+            override fun putFile(relativePath: String, file: File, contentType: String, onProgress: ((Long, Long) -> Unit)?): String {
+                storage[relativePath] = file.readBytes()
+                return "\"etag\""
+            }
+            override fun getFile(relativePath: String, destFile: File, onProgress: ((Long, Long) -> Unit)?): Boolean {
+                val bytes = storage[relativePath] ?: return false
+                destFile.parentFile?.mkdirs()
+                destFile.writeBytes(bytes)
+                return true
+            }
+            override fun deleteObject(relativePath: String): Boolean = storage.remove(relativePath) != null
+        }
+        val settings = CloudSyncSettings(
+            enabled = true,
+            provider = CloudSyncProvider.S3,
+            s3Endpoint = "https://acct.r2.cloudflarestorage.com",
+            s3Bucket = "b",
+            s3AccessKeyId = "ak",
+            s3SecretAccessKey = "sk",
+        )
+
+        val coverV1 = File(tempRoot, "custom_cover_v1.png").apply {
+            val bmp = android.graphics.Bitmap.createBitmap(16, 24, android.graphics.Bitmap.Config.ARGB_8888)
+            bmp.eraseColor(android.graphics.Color.RED)
+            outputStream().use { bmp.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, it) }
+            bmp.recycle()
+        }
+        val coverV2 = File(tempRoot, "custom_cover_v2.png").apply {
+            val bmp = android.graphics.Bitmap.createBitmap(24, 36, android.graphics.Bitmap.Config.ARGB_8888)
+            bmp.eraseColor(android.graphics.Color.BLUE)
+            outputStream().use { bmp.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, it) }
+            bmp.recycle()
+        }
+        val keyV1 = CloudAssetsSyncManager.uploadCustomCoverIfNeeded(settings, coverV1.absolutePath, backend = backend)
+        assertNotNull(keyV1)
+        assertTrue(CloudAssetsSyncManager.isCustomCloudCoverKey(keyV1))
+
+        val onlineComic = BookEntry(
+            id = "online-comic-cover-test",
+            title = "测试在线漫",
+            author = "作者A",
+            format = BookFormat.webComic,
+            bookDir = File(tempRoot, "online_book").apply { mkdirs() }.absolutePath,
+            sourcePath = "webcomic://src/1001",
+            importedAtMillis = 1_000L,
+            chapters = emptyList(),
+            coverPath = coverV1.absolutePath,
+            metaUpdatedAtMillis = 2_000L,
+            cloudCoverKey = keyV1,
+            remoteComicMeta = com.squartor.reader.comic.RemoteComicMeta(
+                sourceKey = "src",
+                sourceName = "DemoSrc",
+                comicId = "1001",
+                coverUrl = "https://example.invalid/default.jpg",
+            ),
+        )
+        val payload = BookRepositoryPersistence.buildCloudSyncPayload(
+            books = listOf(onlineComic),
+            shelves = emptyList(),
+            readingStats = emptyMap(),
+            nowMillis = 2_000L,
+        )
+        val serializedBook = payload.getJSONArray("books").getJSONObject(0)
+        assertEquals(keyV1, serializedBook.optString("cloudCoverKey"))
+        assertFalse("Should omit base64 bloat once custom cloud cover blob is uploaded", serializedBook.has("customCoverJpegBase64"))
+
+        // Reconstruct online book on Device B -> preserves cloudCoverKey & marks updatedCustomCoverBookIds
+        val mergeB = BookRepositoryPersistence.mergeCloudSyncPayload(
+            payload = payload,
+            localBooks = emptyList(),
+            localShelves = emptyList(),
+            localReadingStats = emptyMap(),
+            booksRootDirForOnline = File(tempRoot, "deviceB_books").apply { mkdirs() },
+        )
+        val bookB = mergeB.books.first { it.id == onlineComic.id }
+        assertEquals(keyV1, bookB.cloudCoverKey)
+        assertTrue(onlineComic.id in mergeB.updatedCustomCoverBookIds)
+
+        val dlPath1 = CloudAssetsSyncManager.downloadCustomCloudCover(
+            booksRootDir = File(tempRoot, "deviceB_books"),
+            book = bookB,
+            coverKey = keyV1!!,
+            backend = backend,
+        )
+        assertNotNull(dlPath1)
+        assertTrue(File(dlPath1!!).exists())
+        assertTrue(with(BookRepositoryPersistence) { isUserEditedCustomCoverPath(dlPath1) })
+
+        // Edit cover a SECOND time on Device A -> Device B receives new key, downloads to new unique filename & cleans old
+        val keyV2 = CloudAssetsSyncManager.uploadCustomCoverIfNeeded(settings, coverV2.absolutePath, backend = backend)
+        assertNotNull(keyV2)
+        assertTrue(keyV2 != keyV1)
+        val payloadV2 = BookRepositoryPersistence.buildCloudSyncPayload(
+            books = listOf(onlineComic.copy(coverPath = coverV2.absolutePath, cloudCoverKey = keyV2, metaUpdatedAtMillis = 5_000L)),
+            shelves = emptyList(),
+            readingStats = emptyMap(),
+            nowMillis = 5_000L,
+        )
+        val mergeB2 = BookRepositoryPersistence.mergeCloudSyncPayload(
+            payload = payloadV2,
+            localBooks = listOf(bookB.copy(coverPath = dlPath1)),
+            localShelves = emptyList(),
+            localReadingStats = emptyMap(),
+            booksRootDirForOnline = File(tempRoot, "deviceB_books"),
+        )
+        val bookB2 = mergeB2.books.first { it.id == onlineComic.id }
+        assertEquals(keyV2, bookB2.cloudCoverKey)
+        assertTrue(onlineComic.id in mergeB2.updatedCustomCoverBookIds)
+        val dlPath2 = CloudAssetsSyncManager.downloadCustomCloudCover(
+            booksRootDir = File(tempRoot, "deviceB_books"),
+            book = bookB2,
+            coverKey = keyV2!!,
+            backend = backend,
+        )
+        assertNotNull(dlPath2)
+        assertTrue("Second custom cover edit must produce distinct coverPath to bust caches", dlPath2 != dlPath1)
+        assertTrue(File(dlPath2!!).exists())
+        assertFalse("Old downloaded custom cover file should be cleaned up", File(dlPath1).exists())
+    }
+
+    @Test
+    fun phase2C_customFontsSync_canonicalZipZipSlipActiveFontLwwAndTombstones() {
+        val context = RuntimeEnvironment.getApplication()
+        val tempRoot = File(context.cacheDir, "phase2c_fonts_${System.nanoTime()}").apply { mkdirs() }
+        val storage = LinkedHashMap<String, ByteArray>()
+        val backend = object : CloudSyncBackend {
+            override val providerLabel: String = "FakeS3"
+            override fun testConnection(): CloudConnectionTestResult = CloudConnectionTestResult(true, "ok")
+            override fun headObject(relativePath: String): CloudObjectHead =
+                storage[relativePath]?.let { CloudObjectHead(true, it.size.toLong()) } ?: CloudObjectHead(false)
+            override fun getObject(relativePath: String): CloudObjectDownload? =
+                storage[relativePath]?.let { CloudObjectDownload(it) }
+            override fun putObject(relativePath: String, bytes: ByteArray, contentType: String, ifMatchEtag: String?): String {
+                storage[relativePath] = bytes.copyOf()
+                return "\"etag\""
+            }
+            override fun putFile(relativePath: String, file: File, contentType: String, onProgress: ((Long, Long) -> Unit)?): String {
+                storage[relativePath] = file.readBytes()
+                return "\"etag\""
+            }
+            override fun getFile(relativePath: String, destFile: File, onProgress: ((Long, Long) -> Unit)?): Boolean {
+                val bytes = storage[relativePath] ?: return false
+                destFile.parentFile?.mkdirs()
+                destFile.writeBytes(bytes)
+                return true
+            }
+            override fun deleteObject(relativePath: String): Boolean = storage.remove(relativePath) != null
+        }
+
+        // 1. Canonical ZIP determinism across identical multi-weight font directories with different mtimes
+        val dirA = File(tempRoot, "familyA").apply { mkdirs() }
+        val dirB = File(tempRoot, "familyB").apply { mkdirs() }
+        File(dirA, "w400.ttf").apply { writeBytes("REGULAR-FONT-BYTES".toByteArray()); setLastModified(1_000_000L) }
+        File(dirA, "w700.ttf").apply { writeBytes("BOLD-FONT-BYTES".toByteArray()); setLastModified(2_000_000L) }
+        File(dirB, "w700.ttf").apply { writeBytes("BOLD-FONT-BYTES".toByteArray()); setLastModified(9_000_000L) }
+        File(dirB, "w400.ttf").apply { writeBytes("REGULAR-FONT-BYTES".toByteArray()); setLastModified(8_000_000L) }
+
+        val fontA = com.squartor.reader.model.ImportedFont(name = "MiSans", path = dirA.absolutePath, importedAtMillis = 3_000L)
+        val fontB = com.squartor.reader.model.ImportedFont(name = "MiSans", path = dirB.absolutePath, importedAtMillis = 4_000L)
+        val upA = CloudAssetsSyncManager.uploadFontToCloud(tempRoot, fontA, backend)
+        val upB = CloudAssetsSyncManager.uploadFontToCloud(tempRoot, fontB, backend)
+        assertNotNull(upA)
+        assertNotNull(upB)
+        assertEquals("Identical font directories must produce identical SHA-256 cloudKey", upA!!.cloudKey, upB!!.cloudKey)
+        assertTrue(upB.deduplicated)
+        assertTrue(upA.isDirectory)
+
+        // 2. Round-trip download & extraction on Device B
+        val deviceBFontsDir = File(tempRoot, "deviceB_fonts").apply { mkdirs() }
+        val meta = CloudSyncedFontMeta(name = "MiSans", cloudKey = upA.cloudKey, isDirectory = true, importedAtMillis = 3_000L)
+        val downloaded = CloudAssetsSyncManager.downloadFontFromCloud(deviceBFontsDir, tempRoot, meta, backend)
+        assertNotNull(downloaded)
+        assertTrue(File(downloaded!!.path, "w400.ttf").isFile)
+        assertTrue(File(downloaded.path, "w700.ttf").isFile)
+
+        // 3. Zip-Slip protection rejects malicious archive entries
+        val evilZip = File(tempRoot, "evil.zip")
+        java.util.zip.ZipOutputStream(evilZip.outputStream()).use { zos ->
+            zos.putNextEntry(java.util.zip.ZipEntry("../escaped.ttf"))
+            zos.write("bad".toByteArray())
+            zos.closeEntry()
+        }
+        assertFalse(
+            "Zip-Slip traversal entry must be rejected",
+            CloudAssetsSyncManager.extractFontDirectoryZipSafely(evilZip, File(tempRoot, "extract_evil")),
+        )
+
+        // 4. Payload active UI font binding + switching back to system default (null) via LWW
+        val syncedFontA = fontA.copy(cloudKey = upA.cloudKey)
+        val styleWithCustomUiFont = ReadingStyle(appFontName = "MiSans", appFontPath = syncedFontA.path)
+        val payloadWithFont = BookRepositoryPersistence.buildCloudSyncPayload(
+            books = emptyList(),
+            shelves = emptyList(),
+            readingStats = emptyMap(),
+            nowMillis = 5_000L,
+            style = styleWithCustomUiFont,
+            styleUpdatedAtMillis = 5_000L,
+            styleFieldTimestamps = mapOf("appFontPath" to 5_000L, "appFontName" to 5_000L),
+            fonts = listOf(syncedFontA),
+        )
+        assertEquals(upA.cloudKey, payloadWithFont.optString("activeAppFontCloudKey"))
+
+        // Device C doesn't have MiSans installed yet -> flags pending hydration & active hot-apply
+        val mergeOnC = BookRepositoryPersistence.mergeCloudSyncPayload(
+            payload = payloadWithFont,
+            localBooks = emptyList(),
+            localShelves = emptyList(),
+            localReadingStats = emptyMap(),
+            localStyle = ReadingStyle(),
+            localStyleUpdatedAtMillis = 1_000L,
+            localFonts = emptyList(),
+        )
+        assertTrue(mergeOnC.shouldApplyRemoteAppFont)
+        assertEquals(upA.cloudKey, mergeOnC.pendingRemoteAppFontCloudKey)
+        assertEquals(1, mergeOnC.remoteFontsToHydrate.size)
+
+        // Device A switches back to System Default font (null) at t=9000 -> Device B (currently using MiSans at t=5000) MUST clear to null!
+        val payloadSystemDefault = BookRepositoryPersistence.buildCloudSyncPayload(
+            books = emptyList(),
+            shelves = emptyList(),
+            readingStats = emptyMap(),
+            nowMillis = 9_000L,
+            style = ReadingStyle(appFontName = null, appFontPath = null),
+            styleUpdatedAtMillis = 9_000L,
+            styleFieldTimestamps = mapOf("appFontPath" to 9_000L, "appFontName" to 9_000L),
+            fonts = listOf(syncedFontA),
+        )
+        val mergeClearToSystem = BookRepositoryPersistence.mergeCloudSyncPayload(
+            payload = payloadSystemDefault,
+            localBooks = emptyList(),
+            localShelves = emptyList(),
+            localReadingStats = emptyMap(),
+            localStyle = ReadingStyle(appFontName = "MiSans", appFontPath = downloaded.path),
+            localStyleUpdatedAtMillis = 5_000L,
+            localStyleFieldTimestamps = mapOf("appFontPath" to 5_000L, "appFontName" to 5_000L),
+            localFonts = listOf(downloaded),
+        )
+        assertTrue(mergeClearToSystem.styleChanged)
+        assertEquals(null, mergeClearToSystem.style?.appFontPath)
+        assertEquals(null, mergeClearToSystem.style?.appFontName)
+
+        // 5. Font deletion tombstone propagates cross-device deletion & prevents resurrection
+        val payloadDeletedFont = BookRepositoryPersistence.buildCloudSyncPayload(
+            books = emptyList(),
+            shelves = emptyList(),
+            readingStats = emptyMap(),
+            nowMillis = 12_000L,
+            fonts = emptyList(),
+            deletedFontTombstones = mapOf(upA.cloudKey to 12_000L),
+        )
+        val mergeDeleteFont = BookRepositoryPersistence.mergeCloudSyncPayload(
+            payload = payloadDeletedFont,
+            localBooks = emptyList(),
+            localShelves = emptyList(),
+            localReadingStats = emptyMap(),
+            localFonts = listOf(downloaded),
+        )
+        assertTrue(mergeDeleteFont.fontsChanged)
+        assertTrue(mergeDeleteFont.fonts!!.isEmpty())
+        assertEquals(1, mergeDeleteFont.deletedLocalFonts.size)
+    }
+
+    @Test
+    fun phase2C_cloudStorageUsageAndConservativeOrphanCleanup_protectsRefsManifestAndGraceWindow() {
+        val nowMs = 1_800_000_000_000L
+        val oldTs = nowMs - 20L * 60L * 1000L // 20 min ago (eligible for orphan cleanup)
+        val freshTs = nowMs - 60L * 1000L // 1 min ago (inside 5-min grace window!)
+
+        val activeBookKey = "books/${"a".repeat(64)}.epub"
+        val remoteOnlyBookKey = "books/${"b".repeat(64)}.epub"
+        val activeCoverKey = "covers/custom_${"c".repeat(64)}.jpg"
+        val activeFontKey = "fonts/${"d".repeat(64)}.ttf"
+        val recentUploadKey = "books/${"e".repeat(64)}.epub"
+        val staleOrphanCoverKey = "covers/custom_${"f".repeat(64)}.jpg"
+        val staleOrphanFontKey = "fonts/${"0".repeat(64)}.zip"
+
+        val remoteManifest = org.json.JSONObject().apply {
+            put(
+                "books",
+                org.json.JSONArray().put(
+                    org.json.JSONObject().apply {
+                        put("id", "other-device-book")
+                        put("cloudBlobKey", remoteOnlyBookKey)
+                    },
+                ),
+            )
+            put("activeAppFontCloudKey", activeFontKey)
+        }.toString().toByteArray(Charsets.UTF_8)
+
+        val objects = linkedMapOf(
+            BookRepository.SYNC_FILE_NAME to (remoteManifest to oldTs),
+            activeBookKey to (ByteArray(1000) to oldTs),
+            remoteOnlyBookKey to (ByteArray(2000) to oldTs),
+            activeCoverKey to (ByteArray(300) to oldTs),
+            activeFontKey to (ByteArray(400) to oldTs),
+            recentUploadKey to (ByteArray(500) to freshTs),
+            staleOrphanCoverKey to (ByteArray(600) to oldTs),
+            staleOrphanFontKey to (ByteArray(700) to oldTs),
+        )
+
+        val backend = object : CloudSyncBackend {
+            override val providerLabel: String = "FakeS3"
+            override fun testConnection(): CloudConnectionTestResult = CloudConnectionTestResult(true, "ok")
+            override fun headObject(relativePath: String): CloudObjectHead =
+                objects[relativePath]?.let { CloudObjectHead(true, it.first.size.toLong()) } ?: CloudObjectHead(false)
+            override fun getObject(relativePath: String): CloudObjectDownload? =
+                objects[relativePath]?.let { CloudObjectDownload(it.first) }
+            override fun putObject(relativePath: String, bytes: ByteArray, contentType: String, ifMatchEtag: String?): String {
+                objects[relativePath] = bytes.copyOf() to nowMs
+                return "\"etag\""
+            }
+            override fun putFile(relativePath: String, file: File, contentType: String, onProgress: ((Long, Long) -> Unit)?): String {
+                objects[relativePath] = file.readBytes() to nowMs
+                return "\"etag\""
+            }
+            override fun getFile(relativePath: String, destFile: File, onProgress: ((Long, Long) -> Unit)?): Boolean = false
+            override fun deleteObject(relativePath: String): Boolean = objects.remove(relativePath) != null
+            override fun listObjects(prefix: String): List<CloudObjectSummary> =
+                objects.entries
+                    .filter { it.key.startsWith(prefix) }
+                    .map { (k, v) -> CloudObjectSummary(k, v.first.size.toLong(), v.second) }
+        }
+
+        val settings = CloudSyncSettings(
+            enabled = true,
+            provider = CloudSyncProvider.S3,
+            s3Endpoint = "https://acct.r2.cloudflarestorage.com",
+            s3Bucket = "b",
+            s3AccessKeyId = "ak",
+            s3SecretAccessKey = "sk",
+        )
+        val localBook = BookEntry(
+            id = "local-1",
+            title = "书1",
+            author = "作者",
+            format = BookFormat.epub,
+            bookDir = "",
+            sourcePath = "",
+            importedAtMillis = 1_000L,
+            chapters = emptyList(),
+            cloudBlobKey = activeBookKey,
+            cloudCoverKey = activeCoverKey,
+        )
+
+        val report = CloudAssetsSyncManager.inspectCloudStorageUsage(
+            settings = settings,
+            localBooks = listOf(localBook),
+            localFonts = emptyList(),
+            pendingLocalBooks = emptyList(),
+            backend = backend,
+            nowMillis = nowMs,
+        )
+        assertTrue(report.supportsListing)
+        assertEquals(3, report.booksCount)
+        assertEquals(3500L, report.booksBytes)
+        assertEquals(2, report.coversCount)
+        assertEquals(900L, report.coversBytes)
+        assertEquals(2, report.fontsCount)
+        assertEquals(1100L, report.fontsBytes)
+        assertEquals(setOf(staleOrphanCoverKey, staleOrphanFontKey), report.orphanKeys.toSet())
+        assertEquals(1300L, report.orphanBytes)
+        assertFalse("Recent upload within 5-min grace window must NOT be marked orphan", recentUploadKey in report.orphanKeys)
+        assertFalse("Remote-only manifest reference must NOT be marked orphan", remoteOnlyBookKey in report.orphanKeys)
+
+        val (deleted, failed) = CloudAssetsSyncManager.deleteCloudOrphanObjects(
+            orphanKeys = report.orphanKeys + BookRepository.SYNC_FILE_NAME, // Even if manifest is passed, must be ignored!
+            backend = backend,
+        )
+        assertEquals(2, deleted)
+        assertEquals(0, failed)
+        assertTrue("Manifest must NEVER be deleted", objects.containsKey(BookRepository.SYNC_FILE_NAME))
+        assertTrue(objects.containsKey(activeBookKey))
+        assertTrue(objects.containsKey(remoteOnlyBookKey))
+        assertTrue(objects.containsKey(recentUploadKey))
+        assertFalse(objects.containsKey(staleOrphanCoverKey))
+        assertFalse(objects.containsKey(staleOrphanFontKey))
     }
 }

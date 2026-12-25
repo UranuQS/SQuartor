@@ -402,6 +402,8 @@ internal object BookRepositoryPersistence {
         deletedBookTombstones: Map<String, Long> = emptyMap(),
         recentRemovedTombstones: Map<String, Long> = emptyMap(),
         recentHiddenBeforeMillis: Long = 0L,
+        fonts: List<ImportedFont> = emptyList(),
+        deletedFontTombstones: Map<String, Long> = emptyMap(),
     ): JSONObject {
         val payload = JSONObject()
         payload.put("schema", 2)
@@ -423,6 +425,34 @@ internal object BookRepositoryPersistence {
                 if (tsObj.length() > 0) {
                     payload.put("styleFieldTimestamps", tsObj)
                 }
+            }
+            fun resolveFontByPathOrName(path: String?, name: String?): ImportedFont? {
+                val cleanPath = path?.trim().orEmpty()
+                if (cleanPath.isNotEmpty()) {
+                    fonts.firstOrNull { it.path == cleanPath }?.let { return it }
+                    val canon = runCatching { File(cleanPath).canonicalPath }.getOrNull()
+                    if (canon != null) {
+                        fonts.firstOrNull { runCatching { File(it.path).canonicalPath }.getOrNull() == canon }
+                            ?.let { return it }
+                    }
+                }
+                val cleanName = name?.trim().orEmpty()
+                if (cleanName.isNotEmpty()) {
+                    return fonts.firstOrNull { it.name.equals(cleanName, ignoreCase = true) }
+                }
+                return null
+            }
+            val activeAppFont = resolveFontByPathOrName(style.appFontPath, style.appFontName)
+            val activeAppKey = activeAppFont?.cloudKey?.trim()?.takeIf { CloudAssetsSyncManager.isValidCloudFontKey(it) }
+            if (activeAppKey != null) {
+                payload.put("activeAppFontCloudKey", activeAppKey)
+                payload.put("activeAppFontName", style.appFontName?.takeIf { it.isNotBlank() } ?: activeAppFont.name)
+            }
+            val activeReaderFont = resolveFontByPathOrName(style.fontPath, style.fontName)
+            val activeReaderKey = activeReaderFont?.cloudKey?.trim()?.takeIf { CloudAssetsSyncManager.isValidCloudFontKey(it) }
+            if (activeReaderKey != null) {
+                payload.put("activeReaderFontCloudKey", activeReaderKey)
+                payload.put("activeReaderFontName", style.fontName?.takeIf { it.isNotBlank() } ?: activeReaderFont.name)
             }
         }
         if (ttsSettings != null) {
@@ -508,6 +538,39 @@ internal object BookRepositoryPersistence {
                 payload.put("recentTransientBooks", recentArr)
             }
         }
+
+        if (fonts.isNotEmpty()) {
+            val fontsArr = JSONArray()
+            val seenFontKeys = HashSet<String>(fonts.size)
+            for (font in fonts) {
+                val key = font.cloudKey?.trim().orEmpty()
+                if (!CloudAssetsSyncManager.isValidCloudFontKey(key) || !seenFontKeys.add(key)) continue
+                val file = File(font.path)
+                val isDir = file.isDirectory || key.endsWith(".zip", ignoreCase = true)
+                val sizeBytes = CloudAssetsSyncManager.computeFontStorageSizeBytes(font.path)
+                fontsArr.put(
+                    CloudSyncedFontMeta(
+                        name = font.name,
+                        cloudKey = key,
+                        isDirectory = isDir,
+                        fileSizeBytes = sizeBytes,
+                        importedAtMillis = font.importedAtMillis,
+                    ).toJson(),
+                )
+            }
+            if (fontsArr.length() > 0) {
+                payload.put("fonts", fontsArr)
+            }
+        }
+
+        val prunedFontTombstones = pruneDeletedBookTombstones(deletedFontTombstones, nowMillis)
+        if (prunedFontTombstones.isNotEmpty()) {
+            val fontTombObj = JSONObject()
+            for ((k, ts) in prunedFontTombstones) {
+                fontTombObj.put(k, ts)
+            }
+            payload.put("deletedFonts", fontTombObj)
+        }
         return payload
     }
 
@@ -528,6 +591,8 @@ internal object BookRepositoryPersistence {
         localRecentRemovedTombstones: Map<String, Long> = emptyMap(),
         localRecentHiddenBookIds: Set<String> = emptySet(),
         localRecentHiddenBeforeMillis: Long = 0L,
+        localFonts: List<ImportedFont> = emptyList(),
+        localDeletedFontTombstones: Map<String, Long> = emptyMap(),
     ): CloudSyncMergeResult {
         val remoteTombstones = LinkedHashMap<String, Long>()
         payload.optJSONObject("deletedBooks")?.let { obj ->
@@ -578,6 +643,7 @@ internal object BookRepositoryPersistence {
         val unmatchedRemoteLocalBooks = mutableListOf<JSONObject>()
         val addedOnlineBookIds = LinkedHashSet<String>()
         val addedCloudOnlyBookIds = LinkedHashSet<String>()
+        val updatedCustomCoverBookIds = LinkedHashSet<String>()
 
         val remoteBooksArr = payload.optJSONArray("books")
         if (remoteBooksArr != null) {
@@ -613,6 +679,11 @@ internal object BookRepositoryPersistence {
                         booksRootDir = booksRootDirForOnline,
                     )
                     if (changed) booksChanged = true
+                    if (mergedBook.cloudCoverKey != book.cloudCoverKey &&
+                        CloudAssetsSyncManager.isCustomCloudCoverKey(mergedBook.cloudCoverKey)
+                    ) {
+                        updatedCustomCoverBookIds.add(mergedBook.id)
+                    }
                     updatedBooks.add(mergedBook)
 
                     val remoteBookStats = extractRemoteBookStats(remote, topLevelStats)
@@ -648,6 +719,9 @@ internal object BookRepositoryPersistence {
                     if (reconstructed != null) {
                         updatedBooks.add(reconstructed)
                         addedOnlineBookIds.add(reconstructed.id)
+                        if (CloudAssetsSyncManager.isCustomCloudCoverKey(reconstructed.cloudCoverKey)) {
+                            updatedCustomCoverBookIds.add(reconstructed.id)
+                        }
                         booksChanged = true
                         val remoteBookStats = extractRemoteBookStats(remote, topLevelStats)
                         if (remoteBookStats.isNotEmpty()) {
@@ -670,6 +744,9 @@ internal object BookRepositoryPersistence {
                     if (reconstructedCloudBook != null) {
                         updatedBooks.add(reconstructedCloudBook)
                         addedCloudOnlyBookIds.add(reconstructedCloudBook.id)
+                        if (CloudAssetsSyncManager.isCustomCloudCoverKey(reconstructedCloudBook.cloudCoverKey)) {
+                            updatedCustomCoverBookIds.add(reconstructedCloudBook.id)
+                        }
                         booksChanged = true
                         val remoteBookStats = extractRemoteBookStats(remote, topLevelStats)
                         if (remoteBookStats.isNotEmpty()) {
@@ -722,15 +799,99 @@ internal object BookRepositoryPersistence {
             }
         }
 
+        // Merge custom fonts & font deletion tombstones BEFORE resolving ReadingStyle font paths
+        // so active UI/reader font sync can immediately bind already-installed cloud fonts or
+        // request async hydration for newly synced fonts.
+        val remoteFontTombstones = LinkedHashMap<String, Long>()
+        payload.optJSONObject("deletedFonts")?.let { obj ->
+            val keys = obj.keys()
+            while (keys.hasNext()) {
+                val k = keys.next().trim()
+                val ts = obj.optLong(k, 0L)
+                if (k.isNotEmpty() && ts > 0L) {
+                    remoteFontTombstones[k] = ts
+                }
+            }
+        }
+        val mergedFontTombstones = LinkedHashMap<String, Long>(localDeletedFontTombstones)
+        for ((k, ts) in remoteFontTombstones) {
+            val existingTs = mergedFontTombstones[k] ?: 0L
+            if (ts > existingTs) {
+                mergedFontTombstones[k] = ts
+            }
+        }
+
+        val survivingLocalFonts = ArrayList<ImportedFont>(localFonts.size)
+        val deletedLocalFonts = ArrayList<ImportedFont>()
+        for (font in localFonts) {
+            val deletedAt = if (remoteFontTombstones.isNotEmpty()) {
+                CloudAssetsSyncManager.fontDeletionTombstoneKeys(font)
+                    .mapNotNull { remoteFontTombstones[it] }
+                    .maxOrNull()
+            } else {
+                null
+            }
+            if (deletedAt != null && deletedAt > font.importedAtMillis) {
+                deletedLocalFonts.add(font)
+            } else {
+                survivingLocalFonts.add(font)
+            }
+        }
+        val localFontsChanged = deletedLocalFonts.isNotEmpty()
+        for (liveFont in survivingLocalFonts) {
+            if (liveFont.importedAtMillis <= 0L) continue
+            for (k in CloudAssetsSyncManager.fontDeletionTombstoneKeys(liveFont)) {
+                val tombTs = mergedFontTombstones[k]
+                if (tombTs != null && liveFont.importedAtMillis > tombTs) {
+                    mergedFontTombstones.remove(k)
+                }
+            }
+        }
+        val finalFontTombstones = pruneDeletedBookTombstones(mergedFontTombstones)
+        val fontTombstonesChanged = finalFontTombstones != localDeletedFontTombstones
+
+        val remoteFontsByKey = LinkedHashMap<String, CloudSyncedFontMeta>()
+        val remoteFontsToHydrate = ArrayList<CloudSyncedFontMeta>()
+        payload.optJSONArray("fonts")?.let { arr ->
+            for (i in 0 until arr.length()) {
+                val obj = arr.optJSONObject(i) ?: continue
+                val meta = CloudSyncedFontMeta.fromJson(obj) ?: continue
+                remoteFontsByKey[meta.cloudKey] = meta
+                val deletedAt = CloudAssetsSyncManager.fontDeletionTombstoneKeys(meta)
+                    .mapNotNull { finalFontTombstones[it] }
+                    .maxOrNull()
+                if (deletedAt != null && deletedAt >= meta.importedAtMillis) continue
+                val alreadyInstalled = survivingLocalFonts.any { existing ->
+                    existing.cloudKey == meta.cloudKey && File(existing.path).exists()
+                }
+                if (!alreadyInstalled) {
+                    remoteFontsToHydrate.add(meta)
+                }
+            }
+        }
+
         // Restore ReadingStyle using last-write-wins timestamp comparison during bidirectional sync
         // (while forced download always prefers remote; fresh installs with localStyleUpdatedAtMillis == 0L
-        // also restore remote settings cleanly). Preserves device-local fontPath if remote font is absent.
+        // also restore remote settings cleanly).
         val remotePayloadUpdatedAtMillis = payload.optLong("updatedAtMillis", 0L).takeIf { it > 0L }
             ?: parseIso8601(payload.optString("updatedAt", "")) ?: 0L
         val remoteStyleUpdatedAtMillis = payload.optLong("styleUpdatedAtMillis", 0L).takeIf { it > 0L }
             ?: remotePayloadUpdatedAtMillis
         val remoteTtsUpdatedAtMillis = payload.optLong("ttsSettingsUpdatedAtMillis", 0L).takeIf { it > 0L }
             ?: remotePayloadUpdatedAtMillis
+
+        val remoteAppFontCloudKey = payload.optString("activeAppFontCloudKey", "").trim().takeIf {
+            CloudAssetsSyncManager.isValidCloudFontKey(it) && !payload.isNull("activeAppFontCloudKey")
+        }
+        val remoteAppFontNameHint = payload.optString("activeAppFontName", "").trim().takeIf {
+            it.isNotEmpty() && !payload.isNull("activeAppFontName")
+        }
+        val remoteReaderFontCloudKey = payload.optString("activeReaderFontCloudKey", "").trim().takeIf {
+            CloudAssetsSyncManager.isValidCloudFontKey(it) && !payload.isNull("activeReaderFontCloudKey")
+        }
+        val remoteReaderFontNameHint = payload.optString("activeReaderFontName", "").trim().takeIf {
+            it.isNotEmpty() && !payload.isNull("activeReaderFontName")
+        }
 
         // Per-field Last-Write-Wins merge for ReadingStyle:
         // Toggling one unrelated setting on device B never blocks or clobbers settings changed on device A.
@@ -747,10 +908,20 @@ internal object BookRepositoryPersistence {
         var mergedStyle = localStyle
         var styleChanged = false
         var resolvedStyleUpdatedAtMillis = localStyleUpdatedAtMillis
+        var shouldApplyRemoteAppFont = false
+        var pendingRemoteAppFontCloudKey: String? = null
+        var pendingRemoteAppFontName: String? = null
+        var shouldApplyRemoteReaderFont = false
+        var pendingRemoteReaderFontCloudKey: String? = null
+        var pendingRemoteReaderFontName: String? = null
+        val deletedLocalFontPaths = deletedLocalFonts.mapTo(HashSet()) { it.path }
+
         val remoteStyleObj = payload.optJSONObject("style")
         if (remoteStyleObj != null) {
             val baseJson = localStyle?.toJson() ?: JSONObject()
             val hasLocalFieldMap = localStyleFieldTimestamps.isNotEmpty()
+            var readerFontWonRemote = false
+            var appFontWonRemote = false
             val rKeys = remoteStyleObj.keys()
             while (rKeys.hasNext()) {
                 val k = rKeys.next()
@@ -764,6 +935,8 @@ internal object BookRepositoryPersistence {
                     localTs <= 0L ||
                     (remoteTs > 0L && remoteTs > localTs)
                 if (shouldTakeRemote) {
+                    if (k == "fontPath") readerFontWonRemote = true
+                    if (k == "appFontPath") appFontWonRemote = true
                     baseJson.put(k, remoteVal)
                     val winnerTs = when {
                         preferRemoteSettings && remoteTs > 0L -> remoteTs
@@ -776,35 +949,101 @@ internal object BookRepositoryPersistence {
             }
             val parsedStyle = runCatching { ReadingStyle.fromJson(baseJson) }.getOrNull()
             if (parsedStyle != null) {
-                val remoteFont = parsedStyle.fontPath?.takeIf { it.isNotBlank() }
-                val safeFontPath = when {
-                    remoteFont != null && File(remoteFont).exists() -> remoteFont
-                    else -> localStyle?.fontPath?.takeIf { it.isNotBlank() && File(it).exists() }
+                fun findSurvivingLocalFontByKey(cloudKey: String?): ImportedFont? {
+                    if (cloudKey.isNullOrBlank()) return null
+                    return survivingLocalFonts.firstOrNull {
+                        it.cloudKey == cloudKey && File(it.path).exists()
+                    }
                 }
-                val safeFontName = if (safeFontPath != null && safeFontPath == localStyle?.fontPath) {
-                    localStyle.fontName
-                } else if (safeFontPath != null) {
-                    parsedStyle.fontName
+                fun findSurvivingLocalFontByName(name: String?): ImportedFont? {
+                    val clean = name?.trim().orEmpty()
+                    if (clean.isEmpty()) return null
+                    return survivingLocalFonts.firstOrNull {
+                        it.name.equals(clean, ignoreCase = true) && File(it.path).exists()
+                    }
+                }
+                fun survivingLocalPath(path: String?): String? =
+                    path?.takeIf { it.isNotBlank() && it !in deletedLocalFontPaths && File(it).exists() }
+
+                val resolvedReaderFontPair: Pair<String?, String?> = if (readerFontWonRemote) {
+                    val remoteReaderRawPath = parsedStyle.fontPath?.takeIf { it.isNotBlank() }
+                    val remoteReaderName = remoteReaderFontNameHint ?: parsedStyle.fontName?.takeIf { it.isNotBlank() }
+                    when {
+                        remoteReaderRawPath == null && remoteReaderFontCloudKey == null -> null to null
+                        remoteReaderFontCloudKey != null -> {
+                            val localMatch = findSurvivingLocalFontByKey(remoteReaderFontCloudKey)
+                            if (localMatch != null) {
+                                localMatch.path to (remoteReaderName ?: localMatch.name)
+                            } else {
+                                shouldApplyRemoteReaderFont = true
+                                pendingRemoteReaderFontCloudKey = remoteReaderFontCloudKey
+                                pendingRemoteReaderFontName = remoteReaderName ?: remoteFontsByKey[remoteReaderFontCloudKey]?.name
+                                if (remoteFontsToHydrate.none { it.cloudKey == remoteReaderFontCloudKey }) {
+                                    remoteFontsByKey[remoteReaderFontCloudKey]?.let { remoteFontsToHydrate.add(it) }
+                                }
+                                val fallbackPath = survivingLocalPath(localStyle?.fontPath)
+                                fallbackPath to if (fallbackPath != null) localStyle?.fontName else null
+                            }
+                        }
+                        remoteReaderRawPath != null && File(remoteReaderRawPath).exists() ->
+                            remoteReaderRawPath to remoteReaderName
+                        else -> {
+                            val byName = findSurvivingLocalFontByName(remoteReaderName)
+                            if (byName != null) {
+                                byName.path to (remoteReaderName ?: byName.name)
+                            } else {
+                                val fallbackPath = survivingLocalPath(localStyle?.fontPath)
+                                fallbackPath to if (fallbackPath != null) localStyle?.fontName else null
+                            }
+                        }
+                    }
                 } else {
-                    null
+                    val keepPath = survivingLocalPath(localStyle?.fontPath)
+                    keepPath to if (keepPath != null) localStyle?.fontName else null
                 }
-                val remoteAppFont = parsedStyle.appFontPath?.takeIf { it.isNotBlank() }
-                val safeAppFontPath = when {
-                    remoteAppFont != null && File(remoteAppFont).exists() -> remoteAppFont
-                    else -> localStyle?.appFontPath?.takeIf { it.isNotBlank() && File(it).exists() }
-                }
-                val safeAppFontName = if (safeAppFontPath != null && safeAppFontPath == localStyle?.appFontPath) {
-                    localStyle.appFontName
-                } else if (safeAppFontPath != null) {
-                    parsedStyle.appFontName
+
+                val resolvedAppFontPair: Pair<String?, String?> = if (appFontWonRemote) {
+                    val remoteAppRawPath = parsedStyle.appFontPath?.takeIf { it.isNotBlank() }
+                    val remoteAppName = remoteAppFontNameHint ?: parsedStyle.appFontName?.takeIf { it.isNotBlank() }
+                    when {
+                        remoteAppRawPath == null && remoteAppFontCloudKey == null -> null to null
+                        remoteAppFontCloudKey != null -> {
+                            val localMatch = findSurvivingLocalFontByKey(remoteAppFontCloudKey)
+                            if (localMatch != null) {
+                                localMatch.path to (remoteAppName ?: localMatch.name)
+                            } else {
+                                shouldApplyRemoteAppFont = true
+                                pendingRemoteAppFontCloudKey = remoteAppFontCloudKey
+                                pendingRemoteAppFontName = remoteAppName ?: remoteFontsByKey[remoteAppFontCloudKey]?.name
+                                if (remoteFontsToHydrate.none { it.cloudKey == remoteAppFontCloudKey }) {
+                                    remoteFontsByKey[remoteAppFontCloudKey]?.let { remoteFontsToHydrate.add(it) }
+                                }
+                                val fallbackPath = survivingLocalPath(localStyle?.appFontPath)
+                                fallbackPath to if (fallbackPath != null) localStyle?.appFontName else null
+                            }
+                        }
+                        remoteAppRawPath != null && File(remoteAppRawPath).exists() ->
+                            remoteAppRawPath to remoteAppName
+                        else -> {
+                            val byName = findSurvivingLocalFontByName(remoteAppName)
+                            if (byName != null) {
+                                byName.path to (remoteAppName ?: byName.name)
+                            } else {
+                                val fallbackPath = survivingLocalPath(localStyle?.appFontPath)
+                                fallbackPath to if (fallbackPath != null) localStyle?.appFontName else null
+                            }
+                        }
+                    }
                 } else {
-                    null
+                    val keepPath = survivingLocalPath(localStyle?.appFontPath)
+                    keepPath to if (keepPath != null) localStyle?.appFontName else null
                 }
+
                 val sanitized = parsedStyle.copy(
-                    fontName = safeFontName,
-                    fontPath = safeFontPath,
-                    appFontName = safeAppFontName,
-                    appFontPath = safeAppFontPath,
+                    fontPath = resolvedReaderFontPair.first,
+                    fontName = resolvedReaderFontPair.second,
+                    appFontPath = resolvedAppFontPair.first,
+                    appFontName = resolvedAppFontPair.second,
                 )
                 if (localStyle == null || sanitized != localStyle) {
                     mergedStyle = sanitized
@@ -816,6 +1055,18 @@ internal object BookRepositoryPersistence {
                     maxResolvedTs,
                     if (styleChanged) remoteStyleUpdatedAtMillis else 0L,
                 )
+            }
+        } else if (deletedLocalFontPaths.isNotEmpty() && localStyle != null) {
+            var nextLocalStyle = localStyle
+            if (nextLocalStyle.fontPath in deletedLocalFontPaths) {
+                nextLocalStyle = nextLocalStyle.copy(fontPath = null, fontName = null)
+            }
+            if (nextLocalStyle.appFontPath in deletedLocalFontPaths) {
+                nextLocalStyle = nextLocalStyle.copy(appFontPath = null, appFontName = null)
+            }
+            if (nextLocalStyle != localStyle) {
+                mergedStyle = nextLocalStyle
+                styleChanged = true
             }
         }
 
@@ -1004,6 +1255,19 @@ internal object BookRepositoryPersistence {
             recentHiddenBookIdsChanged = hiddenBookIdsChanged,
             recentHiddenBeforeMillis = mergedRecentHiddenBeforeMillis,
             recentHiddenBeforeMillisChanged = recentHiddenBeforeMillisChanged,
+            updatedCustomCoverBookIds = updatedCustomCoverBookIds,
+            fonts = if (localFontsChanged) survivingLocalFonts else null,
+            fontsChanged = localFontsChanged,
+            deletedLocalFonts = deletedLocalFonts,
+            remoteFontsToHydrate = remoteFontsToHydrate,
+            deletedFontTombstones = finalFontTombstones,
+            deletedFontTombstonesChanged = fontTombstonesChanged,
+            shouldApplyRemoteAppFont = shouldApplyRemoteAppFont,
+            pendingRemoteAppFontCloudKey = pendingRemoteAppFontCloudKey,
+            pendingRemoteAppFontName = pendingRemoteAppFontName,
+            shouldApplyRemoteReaderFont = shouldApplyRemoteReaderFont,
+            pendingRemoteReaderFontCloudKey = pendingRemoteReaderFontCloudKey,
+            pendingRemoteReaderFontName = pendingRemoteReaderFontName,
         )
     }
 
@@ -1087,6 +1351,76 @@ internal object BookRepositoryPersistence {
         }
         if (changed) {
             saveDeletedBookTombstones(repo, existing)
+        }
+    }
+
+    fun loadDeletedFontTombstones(repo: BookRepository): Map<String, Long> {
+        val file = File(repo.rootDir, BookRepository.DELETED_CLOUD_FONTS_FILE_NAME)
+        if (!file.exists() || !file.isFile) return emptyMap()
+        return runCatching {
+            val obj = JSONObject(file.readText(Charsets.UTF_8))
+            val raw = LinkedHashMap<String, Long>()
+            val keys = obj.keys()
+            while (keys.hasNext()) {
+                val k = keys.next().trim()
+                val ts = obj.optLong(k, 0L)
+                if (k.isNotEmpty() && ts > 0L) {
+                    raw[k] = ts
+                }
+            }
+            pruneDeletedBookTombstones(raw)
+        }.getOrElse { emptyMap() }
+    }
+
+    fun saveDeletedFontTombstones(repo: BookRepository, tombstones: Map<String, Long>) {
+        val file = File(repo.rootDir, BookRepository.DELETED_CLOUD_FONTS_FILE_NAME)
+        val pruned = pruneDeletedBookTombstones(tombstones)
+        if (pruned.isEmpty()) {
+            runCatching { if (file.exists()) file.delete() }
+            return
+        }
+        val obj = JSONObject()
+        for ((k, ts) in pruned) {
+            obj.put(k, ts)
+        }
+        writeTextAtomically(file, obj.toString())
+    }
+
+    fun recordDeletedFontTombstones(
+        repo: BookRepository,
+        deletedFonts: List<ImportedFont>,
+        deletedAtMillis: Long = System.currentTimeMillis(),
+    ): Map<String, Long> {
+        if (deletedFonts.isEmpty()) return loadDeletedFontTombstones(repo)
+        val merged = LinkedHashMap<String, Long>(loadDeletedFontTombstones(repo))
+        for (font in deletedFonts) {
+            val effectiveTs = maxOf(deletedAtMillis, font.importedAtMillis + 1L)
+            for (k in CloudAssetsSyncManager.fontDeletionTombstoneKeys(font)) {
+                val prev = merged[k] ?: 0L
+                if (effectiveTs > prev) {
+                    merged[k] = effectiveTs
+                }
+            }
+        }
+        val pruned = pruneDeletedBookTombstones(merged, deletedAtMillis)
+        saveDeletedFontTombstones(repo, pruned)
+        return pruned
+    }
+
+    fun clearDeletedFontTombstones(repo: BookRepository, restoredFonts: List<ImportedFont>) {
+        if (restoredFonts.isEmpty()) return
+        val existing = LinkedHashMap<String, Long>(loadDeletedFontTombstones(repo))
+        if (existing.isEmpty()) return
+        var changed = false
+        for (font in restoredFonts) {
+            for (k in CloudAssetsSyncManager.fontDeletionTombstoneKeys(font)) {
+                if (existing.remove(k) != null) {
+                    changed = true
+                }
+            }
+        }
+        if (changed) {
+            saveDeletedFontTombstones(repo, existing)
         }
     }
 

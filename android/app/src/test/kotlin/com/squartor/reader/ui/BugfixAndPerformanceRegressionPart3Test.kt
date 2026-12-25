@@ -6951,4 +6951,81 @@ class BugfixAndPerformanceRegressionPart3Test {
                 seriesModalSrc.contains("drawCloudBookCoverBadgeCanvas("),
         )
     }
+
+    @Test
+    fun wave51_verticalWritingPinnedReflowAnchorPreventsBackwardDriftAndCrossfadeWired() {
+        // 1. Staggered horizontal vs vertical page spans: toggling H <-> V 20 times with a pinned
+        //    anchor at charOffset 500 must NEVER ratchet backward toward page 0!
+        fun makePages(ranges: List<IntRange>): List<ComposedPage> = ranges.mapIndexed { idx, r ->
+            ComposedPage(
+                chapterIndex = 0,
+                chapterTitle = "特典 追忆",
+                pageIndex = idx,
+                totalPagesInChapter = ranges.size,
+                elements = emptyList(),
+                plainSnippet = "p$idx",
+                startCharOffset = r.first,
+                endCharOffset = r.last + 1,
+            )
+        }
+        val horizontalPages = makePages(listOf(0..159, 160..319, 320..499, 500..659, 660..819))
+        val verticalPages = makePages(listOf(0..119, 120..259, 260..419, 420..539, 540..679, 680..819))
+        val pinnedAnchor = com.squartor.reader.ui.reader.ReaderLivePageAnchor(
+            chapterIndex = 0,
+            pageIndexInChapter = 3,
+            startCharOffset = 500,
+            leadImageSrc = null,
+            isImageOnlyPage = false,
+            startsWithImage = false,
+        )
+        repeat(20) {
+            val vIdx = com.squartor.reader.ui.reader.resolveReflowTargetPageIndex(
+                pages = verticalPages,
+                liveAnchor = pinnedAnchor,
+                chapterIndex = 0,
+                fallbackAnchorOffset = pinnedAnchor.startCharOffset,
+                fallbackPageIndex = pinnedAnchor.pageIndexInChapter,
+            )
+            assertEquals("Vertical toggle must always land on page containing char 500", 3, vIdx)
+            val hIdx = com.squartor.reader.ui.reader.resolveReflowTargetPageIndex(
+                pages = horizontalPages,
+                liveAnchor = pinnedAnchor,
+                chapterIndex = 0,
+                fallbackAnchorOffset = pinnedAnchor.startCharOffset,
+                fallbackPageIndex = pinnedAnchor.pageIndexInChapter,
+            )
+            assertEquals("Horizontal return must always restore exact original page 3 (0 drift)", 3, hIdx)
+        }
+
+        // 2. Structural guards: pinned reflow anchor + horizontal/vertical orientation crossfade + live backdrop bake
+        val root = java.io.File("src/main/kotlin/com/squartor/reader")
+        val paginationSrc = java.io.File(root, "ui/reader/ReaderPaginationAndPrefetchHost.kt").readText()
+        assertTrue(
+            "ReaderPaginationAndPrefetchHost must pin reflow anchor across repeated layout switches and only clear on user navigation",
+            paginationSrc.contains("val pinnedReflowAnchorRef = remember(book.id)") &&
+                paginationSrc.contains("val reflowSnappingRef = remember(book.id)") &&
+                paginationSrc.contains("userMoving && !reflowSnappingRef[0]"),
+        )
+        val viewportSrc = java.io.File(root, "ui/reader/ReaderCanvasAndImagesHelpers.kt").readText()
+        assertTrue(
+            "ReaderPageViewport must cross-dissolve outgoing ComposedPage across verticalWriting toggles",
+            viewportSrc.contains("var orientationCrossfadeSnap by remember(bookId)") &&
+                viewportSrc.contains("val orientationCrossfadeAlpha = remember(bookId)") &&
+                viewportSrc.contains("LaunchedEffect(bookId, targetVerticalText)"),
+        )
+        val readerScreenSrc = java.io.File(root, "ui/reader/ReaderScreen.kt").readText()
+        assertTrue(
+            "ReaderScreen must activate flowCrossfadeActive when style.verticalWriting toggles so frosted glass refracts the dissolve",
+            readerScreenSrc.contains("LaunchedEffect(style.readingFlow, style.verticalWriting)"),
+        )
+        val tocRowSrc = java.io.File(root, "ui/reader/ReaderTocBookmarkAndAnnotationRows.kt").readText()
+        val tocPanelSrc = java.io.File(root, "ui/reader/ReaderTocPanel.kt").readText()
+        assertTrue(
+            "Reader TOC bookmark/annotation delete must animate foreground slide-out clipped by card bounds + height collapse before committing deletion",
+            tocRowSrc.contains("fun triggerAnimatedDelete()") &&
+                tocRowSrc.contains("val collapseFraction = remember(itemKey)") &&
+                tocPanelSrc.contains("label = \"tocSecondaryEmptyTransition\"") &&
+                tocPanelSrc.contains("Modifier.animateItem("),
+        )
+    }
 }

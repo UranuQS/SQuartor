@@ -3,6 +3,7 @@ package com.squartor.reader.data
 import com.squartor.reader.model.CloudSyncProvider
 import com.squartor.reader.model.CloudSyncSettings
 import com.squartor.reader.model.S3ProviderPreset
+import java.io.ByteArrayInputStream
 import java.io.File
 import java.io.FileInputStream
 import java.io.FileOutputStream
@@ -12,16 +13,19 @@ import java.net.HttpURLConnection
 import java.net.SocketTimeoutException
 import java.net.URI
 import java.net.URL
+import java.net.URLDecoder
 import java.net.UnknownHostException
 import java.security.MessageDigest
 import java.time.Instant
 import java.time.ZoneOffset
+import java.time.ZonedDateTime
 import java.time.format.DateTimeFormatter
 import java.util.Locale
 import java.util.concurrent.TimeUnit
 import javax.crypto.Mac
 import javax.crypto.spec.SecretKeySpec
 import javax.net.ssl.SSLException
+import javax.xml.parsers.DocumentBuilderFactory
 import okhttp3.MediaType
 import okhttp3.MediaType.Companion.toMediaTypeOrNull
 import okhttp3.OkHttpClient
@@ -30,6 +34,7 @@ import okhttp3.RequestBody
 import okhttp3.RequestBody.Companion.toRequestBody
 import okio.BufferedSink
 import org.json.JSONObject
+import org.w3c.dom.Element
 
 data class CloudObjectDownload(
     val bytes: ByteArray,
@@ -40,6 +45,12 @@ data class CloudObjectHead(
     val exists: Boolean,
     val contentLength: Long = -1L,
     val etag: String? = null,
+)
+
+data class CloudObjectSummary(
+    val relativePath: String,
+    val sizeBytes: Long,
+    val lastModifiedMillis: Long? = null,
 )
 
 data class CloudSyncDownloadResult(
@@ -78,6 +89,7 @@ internal interface CloudSyncBackend {
         onProgress: ((bytesRead: Long, totalBytes: Long) -> Unit)? = null,
     ): Boolean
     fun deleteObject(relativePath: String): Boolean
+    fun listObjects(prefix: String = ""): List<CloudObjectSummary> = emptyList()
 }
 
 internal fun normalizeStrongEtagForIfMatch(raw: String?): String? {
@@ -435,9 +447,105 @@ internal class WebDavCloudSyncBackend(
         }
     }
 
+    override fun listObjects(prefix: String): List<CloudObjectSummary> {
+        val folderUrl = with(BookRepositoryPersistence) { resolveWebDavFolderUrl(settings) }
+        val cleanPrefix = prefix.trim().trim('/')
+        val targetUrl = if (cleanPrefix.isEmpty()) folderUrl else URL(folderUrl, "$cleanPrefix/")
+        val propfindXml =
+            """<?xml version="1.0" encoding="utf-8"?><d:propfind xmlns:d="DAV:"><d:prop><d:getcontentlength/><d:getlastmodified/><d:resourcetype/></d:prop></d:propfind>"""
+        val mediaType = "application/xml; charset=utf-8".toMediaTypeOrNull()
+        val req = Request.Builder()
+            .url(targetUrl.toString())
+            .header("Authorization", with(BookRepositoryPersistence) { basicAuthHeader(settings) })
+            .header("Depth", "1")
+            .method("PROPFIND", propfindXml.toRequestBody(mediaType))
+            .build()
+        try {
+            sharedWebDavHttpClient.newCall(req).execute().use { resp ->
+                if (resp.code == 404) return emptyList()
+                if (resp.code == 405 || resp.code == 501) {
+                    throw UnsupportedOperationException("当前 WebDAV 服务器不支持目录列举")
+                }
+                if (resp.code !in 200..299) {
+                    throw IllegalStateException("列举云端文件失败（HTTP ${resp.code}）")
+                }
+                val xml = resp.body?.string().orEmpty()
+                return parseWebDavPropfindXml(xml, baseFolderPath = folderUrl.path)
+            }
+        } catch (u: UnsupportedOperationException) {
+            throw u
+        } catch (e: IllegalStateException) {
+            throw e
+        } catch (t: Throwable) {
+            throw IllegalStateException(formatNetworkError(t, isCloudflareR2 = false))
+        }
+    }
+
     private fun resolveRelativeUrl(relativePath: String): URL {
         val folderUrl = with(BookRepositoryPersistence) { resolveWebDavFolderUrl(settings) }
         return URL(folderUrl, relativePath.trim().trimStart('/'))
+    }
+
+    companion object {
+        private val sharedWebDavHttpClient: OkHttpClient by lazy {
+            OkHttpClient.Builder()
+                .connectTimeout(12, TimeUnit.SECONDS)
+                .readTimeout(25, TimeUnit.SECONDS)
+                .writeTimeout(25, TimeUnit.SECONDS)
+                .followRedirects(true)
+                .build()
+        }
+
+        internal fun parseWebDavPropfindXml(
+            xml: String,
+            baseFolderPath: String,
+        ): List<CloudObjectSummary> {
+            val trimmed = xml.trim()
+            if (trimmed.isEmpty()) return emptyList()
+            val normalizedBase = "/" + baseFolderPath.trim('/').let { if (it.isEmpty()) "" else "$it/" }
+            val doc = runCatching { parseXmlDocumentSafely(trimmed) }.getOrNull() ?: return emptyList()
+            val responseNodes = doc.getElementsByTagNameNS("*", "response")
+            val out = ArrayList<CloudObjectSummary>()
+            for (i in 0 until responseNodes.length) {
+                val elem = responseNodes.item(i) as? Element ?: continue
+                val resTypes = elem.getElementsByTagNameNS("*", "collection")
+                if (resTypes.length > 0) continue
+                val rawHref = firstElementText(elem, "href")?.trim().orEmpty()
+                if (rawHref.isEmpty()) continue
+                val hrefPath = runCatching {
+                    val parsedPath = if (rawHref.startsWith("http://", ignoreCase = true) ||
+                        rawHref.startsWith("https://", ignoreCase = true)
+                    ) {
+                        URI(rawHref).rawPath.orEmpty()
+                    } else {
+                        rawHref.substringBefore('?').substringBefore('#')
+                    }
+                    URLDecoder.decode(parsedPath.replace("+", "%2B"), "UTF-8")
+                }.getOrDefault(rawHref)
+                val normalizedHref = if (hrefPath.startsWith("/")) hrefPath else "/$hrefPath"
+                if (normalizedHref.endsWith("/")) continue
+                val rel = when {
+                    normalizedBase == "/" -> normalizedHref.trimStart('/')
+                    normalizedHref.startsWith(normalizedBase, ignoreCase = false) ->
+                        normalizedHref.removePrefix(normalizedBase)
+                    normalizedHref.startsWith(normalizedBase, ignoreCase = true) ->
+                        normalizedHref.substring(normalizedBase.length)
+                    else -> continue
+                }.trimStart('/')
+                if (rel.isEmpty() || rel.endsWith("/")) continue
+                val sizeBytes = firstElementText(elem, "getcontentlength")?.trim()?.toLongOrNull()?.coerceAtLeast(0L) ?: 0L
+                val lastModStr = firstElementText(elem, "getlastmodified")?.trim().orEmpty()
+                val lastModMillis = parseCloudTimestampMillis(lastModStr)
+                out.add(
+                    CloudObjectSummary(
+                        relativePath = rel,
+                        sizeBytes = sizeBytes,
+                        lastModifiedMillis = lastModMillis,
+                    ),
+                )
+            }
+            return out
+        }
     }
 }
 
@@ -739,6 +847,42 @@ internal class S3CompatibleCloudSyncBackend(
         }
     }
 
+    override fun listObjects(prefix: String): List<CloudObjectSummary> {
+        val isR2 = isCloudflareR2Endpoint(settings)
+        val bucketPrefix = settings.s3PathPrefix.trim().trim('/')
+        val results = ArrayList<CloudObjectSummary>()
+        var continuationToken: String? = null
+        try {
+            for (page in 0 until 25) {
+                val target = resolveS3ListTarget(
+                    settings = settings,
+                    prefix = prefix,
+                    continuationToken = continuationToken,
+                    maxKeys = 1000,
+                )
+                executeSigned(method = "GET", target = target, body = ByteArray(0)).use { resp ->
+                    if (resp.code == 404) return results
+                    if (resp.code !in 200..299) {
+                        val body = runCatching { resp.body?.string().orEmpty() }.getOrDefault("")
+                        throw buildS3HttpException(resp.code, body, "列举云端文件失败")
+                    }
+                    val xml = resp.body?.string().orEmpty()
+                    val parsed = parseS3ListObjectsV2Xml(xml, stripPrefix = bucketPrefix)
+                    results.addAll(parsed.objects)
+                    if (!parsed.isTruncated || parsed.nextContinuationToken.isNullOrBlank()) {
+                        return results
+                    }
+                    continuationToken = parsed.nextContinuationToken
+                }
+            }
+            return results
+        } catch (e: IllegalStateException) {
+            throw e
+        } catch (t: Throwable) {
+            throw IllegalStateException(formatNetworkError(t, isCloudflareR2 = isR2))
+        }
+    }
+
     private fun executeSigned(
         method: String,
         target: S3ResolvedTarget,
@@ -855,6 +999,100 @@ internal class S3CompatibleCloudSyncBackend(
                 objectKey = "",
                 forcePathStyle = settings.s3ForcePathStyle,
                 queryParams = mapOf("list-type" to "2", "max-keys" to "1"),
+            )
+        }
+
+        internal data class S3ListObjectsPage(
+            val objects: List<CloudObjectSummary>,
+            val isTruncated: Boolean,
+            val nextContinuationToken: String?,
+        )
+
+        internal fun resolveS3ListTarget(
+            settings: CloudSyncSettings,
+            prefix: String = "",
+            continuationToken: String? = null,
+            maxKeys: Int = 1000,
+        ): S3ResolvedTarget {
+            if (!settings.s3Configured) {
+                throw IllegalStateException(settings.missingConfigHint)
+            }
+            val parsed = parseS3Endpoint(settings.s3Endpoint)
+            val bucket = settings.s3Bucket.trim().trim('/')
+            if (bucket.isEmpty()) {
+                throw IllegalStateException("请填写 S3 存储桶名称")
+            }
+            val bucketPrefix = settings.s3PathPrefix.trim().trim('/')
+            val subPrefix = prefix.trim().trimStart('/')
+            val effectivePrefix = when {
+                bucketPrefix.isEmpty() -> subPrefix
+                subPrefix.isEmpty() -> "$bucketPrefix/"
+                else -> "$bucketPrefix/$subPrefix"
+            }
+            val params = LinkedHashMap<String, String>(4)
+            params["list-type"] = "2"
+            params["max-keys"] = maxKeys.coerceIn(1, 1000).toString()
+            if (effectivePrefix.isNotEmpty()) {
+                params["prefix"] = effectivePrefix
+            }
+            if (!continuationToken.isNullOrBlank()) {
+                params["continuation-token"] = continuationToken
+            }
+            return buildTargetFromEndpoint(
+                endpointUri = parsed,
+                bucket = bucket,
+                objectKey = "",
+                forcePathStyle = settings.s3ForcePathStyle,
+                queryParams = params,
+            )
+        }
+
+        internal fun parseS3ListObjectsV2Xml(
+            xml: String,
+            stripPrefix: String = "",
+        ): S3ListObjectsPage {
+            val trimmed = xml.trim()
+            if (trimmed.isEmpty()) {
+                return S3ListObjectsPage(objects = emptyList(), isTruncated = false, nextContinuationToken = null)
+            }
+            val doc = runCatching { parseXmlDocumentSafely(trimmed) }.getOrNull()
+                ?: return S3ListObjectsPage(objects = emptyList(), isTruncated = false, nextContinuationToken = null)
+            val root = doc.documentElement
+            val isTruncated = firstElementText(root, "IsTruncated")
+                ?.trim()
+                ?.equals("true", ignoreCase = true) == true
+            val nextToken = firstElementText(root, "NextContinuationToken")?.trim()?.takeIf { it.isNotEmpty() }
+            val cleanStrip = stripPrefix.trim().trim('/')
+            val expectedPrefix = if (cleanStrip.isEmpty()) "" else "$cleanStrip/"
+
+            val contentsNodes = root.getElementsByTagNameNS("*", "Contents")
+            val out = ArrayList<CloudObjectSummary>(contentsNodes.length)
+            for (i in 0 until contentsNodes.length) {
+                val elem = contentsNodes.item(i) as? Element ?: continue
+                val rawKey = firstElementText(elem, "Key")?.trim().orEmpty()
+                if (rawKey.isEmpty() || rawKey.endsWith("/")) continue
+                val relKey = if (expectedPrefix.isEmpty()) {
+                    rawKey.trimStart('/')
+                } else if (rawKey.startsWith(expectedPrefix)) {
+                    rawKey.removePrefix(expectedPrefix)
+                } else {
+                    continue
+                }
+                if (relKey.isEmpty() || relKey.endsWith("/")) continue
+                val sizeBytes = firstElementText(elem, "Size")?.trim()?.toLongOrNull()?.coerceAtLeast(0L) ?: 0L
+                val lastModMillis = parseCloudTimestampMillis(firstElementText(elem, "LastModified")?.trim().orEmpty())
+                out.add(
+                    CloudObjectSummary(
+                        relativePath = relKey,
+                        sizeBytes = sizeBytes,
+                        lastModifiedMillis = lastModMillis,
+                    ),
+                )
+            }
+            return S3ListObjectsPage(
+                objects = out,
+                isTruncated = isTruncated,
+                nextContinuationToken = nextToken,
             )
         }
 
@@ -1112,6 +1350,32 @@ internal class S3CompatibleCloudSyncBackend(
             return IllegalStateException("$action（HTTP $code${if (xmlCode.isNotEmpty()) " $xmlCode" else ""}）$suffix")
         }
     }
+}
+
+private fun parseXmlDocumentSafely(xml: String): org.w3c.dom.Document {
+    val factory = DocumentBuilderFactory.newInstance().apply {
+        isNamespaceAware = true
+        runCatching { setFeature("http://apache.org/xml/features/disallow-doctype-decl", true) }
+        runCatching { setFeature("http://xml.org/sax/features/external-general-entities", false) }
+        runCatching { setFeature("http://xml.org/sax/features/external-parameter-entities", false) }
+        runCatching { isExpandEntityReferences = false }
+    }
+    return factory.newDocumentBuilder().parse(ByteArrayInputStream(xml.toByteArray(Charsets.UTF_8)))
+}
+
+private fun firstElementText(parent: Element, localName: String): String? {
+    val nodes = parent.getElementsByTagNameNS("*", localName)
+    if (nodes.length > 0) {
+        return nodes.item(0)?.textContent
+    }
+    val fallback = parent.getElementsByTagName(localName)
+    return if (fallback.length > 0) fallback.item(0)?.textContent else null
+}
+
+private fun parseCloudTimestampMillis(raw: String): Long? {
+    if (raw.isBlank()) return null
+    return runCatching { Instant.parse(raw).toEpochMilli() }.getOrNull()
+        ?: runCatching { ZonedDateTime.parse(raw, DateTimeFormatter.RFC_1123_DATE_TIME).toInstant().toEpochMilli() }.getOrNull()
 }
 
 private fun formatNetworkError(t: Throwable, isCloudflareR2: Boolean): String {

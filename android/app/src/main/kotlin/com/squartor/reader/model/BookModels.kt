@@ -599,16 +599,26 @@ data class ShelfBookBlock(
 data class ImportedFont(
     val name: String,
     val path: String,
+    val cloudKey: String? = null,
+    val importedAtMillis: Long = 0L,
 ) {
     fun toJson(): JSONObject = JSONObject().apply {
         put("name", name)
         put("path", path)
+        if (!cloudKey.isNullOrBlank()) {
+            put("cloudKey", cloudKey)
+        }
+        if (importedAtMillis > 0L) {
+            put("importedAtMillis", importedAtMillis)
+        }
     }
 
     companion object {
         fun fromJson(obj: JSONObject): ImportedFont = ImportedFont(
             name = obj.optString("name", "自定义字体").ifEmpty { "自定义字体" },
             path = obj.optString("path", ""),
+            cloudKey = obj.optString("cloudKey", "").trim().takeIf { it.isNotEmpty() && !obj.isNull("cloudKey") },
+            importedAtMillis = obj.optLong("importedAtMillis", 0L).coerceAtLeast(0L),
         )
     }
 }

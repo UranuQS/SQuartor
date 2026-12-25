@@ -45,6 +45,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -86,6 +87,8 @@ import com.squartor.reader.model.ReaderPalette
 import com.squartor.reader.model.ReadingFlowMode
 import com.squartor.reader.model.ReadingStyle
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.withTimeoutOrNull
 
 @Composable
 internal fun ReaderPageViewport(
@@ -250,6 +253,78 @@ internal fun ReaderPageViewport(
                 }
             }
             val contentRevealAlpha = if (!immersiveReady || outgoingTransitionActive) 1f else contentRevealAlphaState.value
+
+            // Smooth cross-dissolve when toggling Horizontal <-> Vertical text writing:
+            // Holds the settled outgoing ComposedPage during async repagination (0 snap / 0 blank flash),
+            // then dissolves smoothly over 260ms once the target-orientation ComposedPage is mounted underneath.
+            val targetVerticalText = !isMangaMode && style.verticalWriting
+            val useCurlStageForOrientation = style.readingFlow == ReadingFlowMode.curl &&
+                mangaSpreadSlots.isEmpty() &&
+                curlController != null
+            val currentVisibleOrientationPage: ComposedPage? = if (style.readingFlow.isPaged) {
+                val activeSlotIdx = if (useCurlStageForOrientation) {
+                    curlController.currentSlot
+                } else {
+                    pagerState.currentPage
+                }
+                pagerWindowState.slots.getOrNull(activeSlotIdx)?.page ?: composedPages.firstOrNull()
+            } else {
+                (scrollStreamItems.getOrNull(scrollListState.firstVisibleItemIndex) as? ScrollStreamItem.PageBlock)?.page
+                    ?: composedPages.firstOrNull()
+            }
+            fun pageMatchesVerticalOrientation(page: ComposedPage?, wantVertical: Boolean): Boolean {
+                if (page == null) return false
+                var hasText = false
+                for (el in page.elements) {
+                    if (el is PageElement.TextSlice) {
+                        hasText = true
+                        if ((el.verticalData != null) == wantVertical) return true
+                    }
+                }
+                return !hasText
+            }
+            val lastSettledOrientationSnapRef = remember(bookId) {
+                arrayOfNulls<Pair<ComposedPage, ReadingStyle>>(1)
+            }
+            var orientationCrossfadeSnap by remember(bookId) {
+                mutableStateOf<Pair<ComposedPage, ReadingStyle>?>(null)
+            }
+            val orientationCrossfadeAlpha = remember(bookId) { Animatable(0f) }
+            val lastAppliedVerticalRef = remember(bookId) { booleanArrayOf(targetVerticalText) }
+            val latestVisiblePageForOrientation = rememberUpdatedState(currentVisibleOrientationPage)
+            val latestStyleForOrientation = rememberUpdatedState(style)
+            if (orientationCrossfadeSnap == null &&
+                currentVisibleOrientationPage != null &&
+                pageMatchesVerticalOrientation(currentVisibleOrientationPage, targetVerticalText)
+            ) {
+                lastSettledOrientationSnapRef[0] = currentVisibleOrientationPage to style
+            }
+            LaunchedEffect(bookId, targetVerticalText) {
+                if (lastAppliedVerticalRef[0] == targetVerticalText) return@LaunchedEffect
+                val leavingVertical = lastAppliedVerticalRef[0]
+                lastAppliedVerticalRef[0] = targetVerticalText
+                val liveLeaving = latestVisiblePageForOrientation.value
+                val outgoing = when {
+                    liveLeaving != null && pageMatchesVerticalOrientation(liveLeaving, leavingVertical) ->
+                        liveLeaving to latestStyleForOrientation.value.copy(verticalWriting = leavingVertical)
+                    else -> orientationCrossfadeSnap ?: lastSettledOrientationSnapRef[0]
+                }
+                if (outgoing == null) return@LaunchedEffect
+                orientationCrossfadeSnap = outgoing
+                orientationCrossfadeAlpha.snapTo(1f)
+                withTimeoutOrNull(260L) {
+                    snapshotFlow {
+                        pageMatchesVerticalOrientation(latestVisiblePageForOrientation.value, targetVerticalText)
+                    }.first { it }
+                }
+                // Wait 1 VSync so the target-orientation page is rasterized underneath before dissolving out
+                withFrameNanos { }
+                orientationCrossfadeAlpha.animateTo(
+                    targetValue = 0f,
+                    animationSpec = tween(durationMillis = 260, easing = FastOutSlowInEasing),
+                )
+                orientationCrossfadeSnap = null
+            }
 
             Box(modifier = Modifier.fillMaxSize()) {
             if (!pagesReady) {
@@ -1230,6 +1305,62 @@ internal fun ReaderPageViewport(
                 }
                 }
             }
+            }
+            val activeOrientationSnap = orientationCrossfadeSnap
+            if (activeOrientationSnap != null && orientationCrossfadeAlpha.value > 0.002f) {
+                val (snapPage, snapStyle) = activeOrientationSnap
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .graphicsLayer {
+                            compositingStrategy = CompositingStrategy.ModulateAlpha
+                            alpha = orientationCrossfadeAlpha.value.coerceIn(0f, 1f)
+                        }
+                        .background(readerPaper.background),
+                ) {
+                    StaticLayoutPageCanvas(
+                        page = snapPage,
+                        style = snapStyle,
+                        bodyPaint = bodyPaint,
+                        titlePaint = titlePaint,
+                        mutedColor = readerPaper.muted,
+                        footnoteAccentArgb = footnoteAccentArgb,
+                        horizontalMarginPx = horizontalMarginPx,
+                        topMarginPx = topMarginPx,
+                        contentWidthPx = contentWidthPx,
+                        loadImageBytes = loadImageBytes,
+                        onImageDecoded = onImageDecoded,
+                        hiddenImageSrc = hiddenImageSrc,
+                        hiddenFootnoteCenter = null,
+                        onImageTapRootX = {},
+                        onImageLongPress = { _, _ -> },
+                        cacheTextLayer = true,
+                        searchHighlight = searchHighlight,
+                        imagePulse = null,
+                        highlightAccentColor = bookmarkAccentColor,
+                        isPaperDark = isPaperDark,
+                        pageAnnotations = pageAnnotations,
+                        pageCharacterNotes = pageCharacterNotes,
+                        activeSelectionRange = null,
+                        activeSelectionChapterIndex = -1,
+                        selectionBloomProgress = 0f,
+                        selectionBloomOrigin = null,
+                        isSelectionDismissing = false,
+                        ttsHighlightRange = null,
+                        ttsHighlightChapterIndex = -1,
+                        onTapAnnotation = null,
+                        onTapCharacterNote = null,
+                        onLongPressText = null,
+                        onDragSelectionHandle = null,
+                        onDragSelectionHandleEnd = null,
+                        isMangaMode = isMangaMode,
+                        isScrollPage = false,
+                        mangaLoupeState = null,
+                        readerRootCoordsHolder = readerRootCoordsHolder,
+                        isLoupeAllowed = false,
+                        modifier = Modifier.fillMaxSize(),
+                    )
+                }
             }
             if (isWebComic && !style.readingFlow.isPaged && outgoingTransitionActive && outgoingChapterRecorded[0]) {
                 Box(

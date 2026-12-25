@@ -968,6 +968,8 @@ class CloudBookActions(
     val onUploadAllPending: () -> Unit = {},
     val onDownloadBooks: (Set<String>) -> Unit = {},
     val onEvictLocalCopies: (Set<String>) -> Unit = {},
+    val onInspectCloudStorage: () -> Unit = {},
+    val onCleanCloudOrphans: () -> Unit = {},
 )
 
 val LocalCloudBookTransferProgressState =
@@ -975,6 +977,12 @@ val LocalCloudBookTransferProgressState =
 
 val LocalCloudBookBatchStatusState =
     androidx.compose.runtime.staticCompositionLocalOf<androidx.compose.runtime.State<com.squartor.reader.data.CloudBookBatchStatus?>?> { null }
+
+val LocalCloudStorageReportState =
+    androidx.compose.runtime.staticCompositionLocalOf<androidx.compose.runtime.State<com.squartor.reader.data.CloudStorageUsageReport?>?> { null }
+
+val LocalCloudStorageBusyState =
+    androidx.compose.runtime.staticCompositionLocalOf<androidx.compose.runtime.State<Boolean>?> { null }
 
 val LocalCloudBookActions =
     androidx.compose.runtime.staticCompositionLocalOf<CloudBookActions?> { null }

@@ -93,13 +93,13 @@ internal fun BookRepositoryPersistence.serializeBookForCloudSync(
         if (book.chapters.isNotEmpty()) {
             item.put("chapters", JSONArray().apply { book.chapters.forEach { put(it.toJson()) } })
         }
-    } else {
-        if (!book.cloudBlobKey.isNullOrBlank()) {
-            item.put("cloudBlobKey", book.cloudBlobKey)
-        }
-        if (!book.cloudCoverKey.isNullOrBlank()) {
-            item.put("cloudCoverKey", book.cloudCoverKey)
-        }
+    } else if (!book.cloudBlobKey.isNullOrBlank()) {
+        item.put("cloudBlobKey", book.cloudBlobKey)
+    }
+    if (!book.cloudCoverKey.isNullOrBlank()) {
+        item.put("cloudCoverKey", book.cloudCoverKey)
+    }
+    if (!CloudAssetsSyncManager.isCustomCloudCoverKey(book.cloudCoverKey)) {
         encodeCustomCoverBase64IfUserEdited(book.coverPath)?.let { b64 ->
             item.put("customCoverJpegBase64", b64)
         }
@@ -168,15 +168,27 @@ internal fun BookRepositoryPersistence.restoreCustomCoverFromBase64(
         booksRootDir != null -> File(File(booksRootDir, "custom_covers"), book.id).apply { mkdirs() }
         else -> return null
     }
-    val target = File(dir, "custom_cover_synced.jpg")
-    val tmp = File(dir, "custom_cover_synced.jpg.tmp")
+    val sha12 = CloudAssetsSyncManager.sha256Hex(bytes).take(12)
+    val targetName = "custom_cover_synced_$sha12.jpg"
+    val target = File(dir, targetName)
+    val tmp = File(dir, "$targetName.tmp")
     return runCatching {
         tmp.writeBytes(bytes)
+        if (target.exists()) target.delete()
         if (!tmp.renameTo(target)) {
             tmp.copyTo(target, overwrite = true)
             tmp.delete()
         }
-        if (target.exists() && target.length() > 0L) target.absolutePath else null
+        if (target.exists() && target.length() > 0L) {
+            dir.listFiles()?.forEach { child ->
+                if (child.isFile && child.name != targetName && child.name.lowercase().startsWith("custom_cover_synced")) {
+                    runCatching { child.delete() }
+                }
+            }
+            target.absolutePath
+        } else {
+            null
+        }
     }.getOrNull()
 }
 
@@ -268,7 +280,10 @@ internal fun BookRepositoryPersistence.reconstructOnlineBookFromCloud(
         val fp = ov.fontPath?.takeIf { it.isNotBlank() && File(it).exists() }
         ov.copy(fontPath = fp)
     }
-    return BookEntry(
+    val cloudCoverKey = remote.optString("cloudCoverKey", "").trim().takeIf {
+        it.isNotEmpty() && !remote.isNull("cloudCoverKey")
+    }
+    val base = BookEntry(
         id = remoteId,
         title = remote.optString("title", "未命名书籍").ifBlank { "未命名书籍" },
         author = remote.optString("author", "未知作者").ifBlank { "未知作者" },
@@ -302,9 +317,24 @@ internal fun BookRepositoryPersistence.reconstructOnlineBookFromCloud(
         isShelved = remote.optBoolean("isShelved", false),
         startedAtMillis = if (remote.isNull("startedAt") || !remote.has("startedAt")) null else parseIso8601(remote.optString("startedAt")),
         finishedAtMillis = if (remote.isNull("finishedAt") || !remote.has("finishedAt")) null else parseIso8601(remote.optString("finishedAt")),
+        metaUpdatedAtMillis = if (remote.isNull("metaUpdatedAt") || !remote.has("metaUpdatedAt")) {
+            null
+        } else {
+            parseIso8601(remote.optString("metaUpdatedAt"))
+        },
+        cloudCoverKey = cloudCoverKey,
         remoteComicMeta = comicMeta,
         remoteNovelMeta = novelMeta,
     )
+    val customCoverB64 = remote.optString("customCoverJpegBase64", "").trim().takeIf {
+        it.isNotEmpty() && !remote.isNull("customCoverJpegBase64")
+    }
+    val restoredCustomCover = if (!CloudAssetsSyncManager.isCustomCloudCoverKey(cloudCoverKey)) {
+        customCoverB64?.let { restoreCustomCoverFromBase64(base, it, booksRootDir) }
+    } else {
+        null
+    }
+    return if (restoredCustomCover != null) base.copy(coverPath = restoredCustomCover) else base
 }
 
 internal fun BookRepositoryPersistence.reconstructCloudOnlyBookFromCloud(
@@ -614,19 +644,6 @@ internal fun BookRepositoryPersistence.mergeSingleBook(
     }
     val tagsChanged = nextTags != book.tags
 
-    val remoteCoverB64 = remote.optString("customCoverJpegBase64", "").trim().takeIf {
-        it.isNotEmpty() && !remote.isNull("customCoverJpegBase64")
-    }
-    val shouldApplyRemoteCustomCover = remoteCoverB64 != null &&
-        (preferRemoteMeta || !isUserEditedCustomCoverPath(book.coverPath))
-    val restoredCustomCoverPath = if (shouldApplyRemoteCustomCover) {
-        restoreCustomCoverFromBase64(book, remoteCoverB64, booksRootDir)
-    } else {
-        null
-    }
-    val nextCoverPath = restoredCustomCoverPath ?: book.coverPath
-    val coverChanged = nextCoverPath != book.coverPath
-
     val remoteCloudBlobKey = remote.optString("cloudBlobKey", "").trim().takeIf {
         it.isNotEmpty() && !remote.isNull("cloudBlobKey")
     }
@@ -636,8 +653,36 @@ internal fun BookRepositoryPersistence.mergeSingleBook(
     val remoteCloudCoverKey = remote.optString("cloudCoverKey", "").trim().takeIf {
         it.isNotEmpty() && !remote.isNull("cloudCoverKey")
     }
-    val nextCloudCoverKey = remoteCloudCoverKey ?: book.cloudCoverKey
+    val remoteIsCustomCover = CloudAssetsSyncManager.isCustomCloudCoverKey(remoteCloudCoverKey)
+    val localHasCustomCoverFile = isUserEditedCustomCoverPath(book.coverPath)
+    val localIsCustomCover = CloudAssetsSyncManager.isCustomCloudCoverKey(book.cloudCoverKey) || localHasCustomCoverFile
+    val nextCloudCoverKey = when {
+        remoteCloudCoverKey == null -> book.cloudCoverKey
+        book.cloudCoverKey.isNullOrBlank() -> when {
+            remoteIsCustomCover -> if (preferRemoteMeta || !localHasCustomCoverFile) remoteCloudCoverKey else null
+            else -> if (localHasCustomCoverFile) null else remoteCloudCoverKey
+        }
+        remoteCloudCoverKey == book.cloudCoverKey -> book.cloudCoverKey
+        remoteIsCustomCover && !localIsCustomCover -> remoteCloudCoverKey
+        !remoteIsCustomCover && localIsCustomCover -> book.cloudCoverKey
+        preferRemoteMeta -> remoteCloudCoverKey
+        else -> book.cloudCoverKey
+    }
     val cloudCoverChanged = nextCloudCoverKey != book.cloudCoverKey
+
+    val remoteCoverB64 = remote.optString("customCoverJpegBase64", "").trim().takeIf {
+        it.isNotEmpty() && !remote.isNull("customCoverJpegBase64")
+    }
+    val shouldApplyRemoteCustomCover = remoteCoverB64 != null &&
+        !CloudAssetsSyncManager.isCustomCloudCoverKey(nextCloudCoverKey) &&
+        (preferRemoteMeta || !localHasCustomCoverFile)
+    val restoredCustomCoverPath = if (shouldApplyRemoteCustomCover) {
+        restoreCustomCoverFromBase64(book, remoteCoverB64, booksRootDir)
+    } else {
+        null
+    }
+    val nextCoverPath = restoredCustomCoverPath ?: book.coverPath
+    val coverChanged = nextCoverPath != book.coverPath
 
     val remoteSha256 = remote.optString("sourceSha256", "").trim().takeIf {
         it.isNotEmpty() && !remote.isNull("sourceSha256")

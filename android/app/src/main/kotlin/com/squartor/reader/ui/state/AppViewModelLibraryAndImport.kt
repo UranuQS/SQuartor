@@ -689,6 +689,7 @@ internal fun AppViewModel.updateBookMetaImpl(
             runCatching { coverFile.delete() }
         }
 
+        val changedCover = newCoverPath != stored.coverPath
         var updatedEntry: BookEntry? = null
         val nextBooksToSave = synchronized(patchLock) {
             val baseBooks = consumePendingPatchesLocked(_books.value).toMutableList()
@@ -698,6 +699,7 @@ internal fun AppViewModel.updateBookMetaImpl(
                     title = trimmedTitle,
                     author = trimmedAuthor,
                     coverPath = newCoverPath,
+                    cloudCoverKey = if (changedCover) null else baseBooks[targetIdx].cloudCoverKey,
                     metaUpdatedAtMillis = System.currentTimeMillis(),
                 )
                 baseBooks[targetIdx] = updated
@@ -720,7 +722,6 @@ internal fun AppViewModel.updateBookMetaImpl(
             }
             markLocalCloudStateDirty()
         }
-        val changedCover = newCoverPath != stored.coverPath
         if (changedCover) {
             stored.coverPath?.takeIf { it.isNotBlank() }?.let {
                 com.squartor.reader.ui.screens.CoverBitmapCache.remove(it)
@@ -728,6 +729,40 @@ internal fun AppViewModel.updateBookMetaImpl(
             com.squartor.reader.ui.glass.CoverAssetCache.invalidateBook(bookId, stored.coverPath)
             updatedEntry?.let { entry ->
                 com.squartor.reader.ui.glass.CoverAssetCache.ensureLoaded(entry)
+            }
+            val syncSettings = _cloudSyncSettings.value
+            if (syncSettings.configured && !newCoverPath.isNullOrBlank()) {
+                val uploadedCoverKey = runCatching {
+                    com.squartor.reader.data.CloudAssetsSyncManager.uploadCustomCoverIfNeeded(
+                        settings = syncSettings,
+                        coverPath = newCoverPath,
+                        existingCloudCoverKey = null,
+                    )
+                }.getOrNull()
+                if (!uploadedCoverKey.isNullOrBlank()) {
+                    val patched = synchronized(patchLock) {
+                        val cur = consumePendingPatchesLocked(_books.value)
+                        var hit = false
+                        val mapped = cur.map { existing ->
+                            if (existing.id == bookId && existing.coverPath == newCoverPath) {
+                                hit = true
+                                existing.copy(cloudCoverKey = uploadedCoverKey)
+                            } else {
+                                existing
+                            }
+                        }
+                        if (hit) {
+                            _books.value = mapped
+                            mapped
+                        } else {
+                            null
+                        }
+                    }
+                    if (patched != null) {
+                        repository.saveBooksSync(patched)
+                        markLocalCloudStateDirty()
+                    }
+                }
             }
         }
     }
@@ -775,6 +810,7 @@ internal fun AppViewModel.autoDownloadFromCloudOnColdStartImpl() {
             val localBooks = consumePendingPatchesInto(_books.value)
             val currentStats = synchronized(readingStatsLock) { _readingStats.value }
             val localTombstones = repository.loadDeletedBookTombstones()
+            val localFontTombstones = repository.loadDeletedFontTombstones()
             val localRecentRemovedTombstones = snapshotLocalRecentRemovedTombstones(localBooks)
             val mergeResult = repository.mergeCloudSyncPayload(
                 payload = payload,
@@ -792,6 +828,8 @@ internal fun AppViewModel.autoDownloadFromCloudOnColdStartImpl() {
                 localRecentRemovedTombstones = localRecentRemovedTombstones,
                 localRecentHiddenBookIds = _recentHiddenBookIds.value,
                 localRecentHiddenBeforeMillis = _recentHiddenBeforeMillis.value,
+                localFonts = _fonts.value,
+                localDeletedFontTombstones = localFontTombstones,
             )
 
             if (mergeResult.veneraSourcesSnapshot != null) {
@@ -851,6 +889,8 @@ internal fun AppViewModel.autoDownloadFromCloudOnColdStartImpl() {
                 (mergeResult.recentTransientBooks ?: _recentTransientBooks.value)
                     .maxOfOrNull { it.lastReadAtMillis ?: 0L } ?: 0L,
                 mergeResult.deletedBookTombstones.values.maxOrNull() ?: 0L,
+                mergeResult.deletedFontTombstones.values.maxOrNull() ?: 0L,
+                _fonts.value.maxOfOrNull { it.importedAtMillis } ?: 0L,
                 mergeResult.recentRemovedTombstones.values.maxOrNull() ?: 0L,
                 _recentHiddenBeforeMillis.value,
                 localStyleUpdatedAt,
@@ -864,6 +904,7 @@ internal fun AppViewModel.autoDownloadFromCloudOnColdStartImpl() {
                 // state back up silently so cloud stays in sync with this device.
                 val nowPushMs = System.currentTimeMillis()
                 val pushSuccess = runCatching {
+                    runCatching { syncPendingCustomAssetsBeforeUploadImpl(settings) }
                     val pushStyle = buildPersistableStyle(_style.value)
                     val pushTts = _ttsSettings.value
                     val pushBooks = synchronized(patchLock) {
@@ -907,6 +948,8 @@ internal fun AppViewModel.autoDownloadFromCloudOnColdStartImpl() {
                         deletedBookTombstones = repository.loadDeletedBookTombstones(),
                         recentRemovedTombstones = snapshotLocalRecentRemovedTombstones(pushBooks),
                         recentHiddenBeforeMillis = _recentHiddenBeforeMillis.value,
+                        fonts = _fonts.value,
+                        deletedFontTombstones = repository.loadDeletedFontTombstones(),
                     )
                     true
                 }.getOrDefault(false)
@@ -996,6 +1039,7 @@ internal fun AppViewModel.syncBidirectionalImpl() {
                     val localBooks = consumePendingPatchesInto(_books.value)
                     val currentStats = synchronized(readingStatsLock) { _readingStats.value }
                     val localTombstones = repository.loadDeletedBookTombstones()
+                    val localFontTombstones = repository.loadDeletedFontTombstones()
                     val localRecentRemovedTombstones = snapshotLocalRecentRemovedTombstones(localBooks)
                     val mergeResult = repository.mergeCloudSyncPayload(
                         payload = remotePayload,
@@ -1013,6 +1057,8 @@ internal fun AppViewModel.syncBidirectionalImpl() {
                         localRecentRemovedTombstones = localRecentRemovedTombstones,
                         localRecentHiddenBookIds = _recentHiddenBookIds.value,
                         localRecentHiddenBeforeMillis = _recentHiddenBeforeMillis.value,
+                        localFonts = _fonts.value,
+                        localDeletedFontTombstones = localFontTombstones,
                     )
                     runCatching { veneraRepo?.importCloudSyncSnapshot(mergeResult.veneraSourcesSnapshot, overwriteExisting = false) }
                     runCatching { legadoRepo?.importCloudSyncSnapshot(mergeResult.legadoSourcesSnapshot, overwriteExisting = false) }
@@ -1049,7 +1095,10 @@ internal fun AppViewModel.syncBidirectionalImpl() {
                     downloadAtMillis = System.currentTimeMillis()
                 }
 
-                // Step 2: Push the unified merged state back to cloud storage (with S3 If-Match CAS retry on 412)
+                // Step 2: Upload any pending custom covers / custom fonts, then push unified merged state
+                if (attempt == 0) {
+                    runCatching { syncPendingCustomAssetsBeforeUploadImpl(settings) }
+                }
                 val styleSnapshot = buildPersistableStyle(_style.value)
                 val ttsSnapshot = _ttsSettings.value
                 pendingStyleToSave = null
@@ -1109,6 +1158,8 @@ internal fun AppViewModel.syncBidirectionalImpl() {
                         deletedBookTombstones = deletedTombstones,
                         recentRemovedTombstones = recentRemovedTombstones,
                         recentHiddenBeforeMillis = _recentHiddenBeforeMillis.value,
+                        fonts = _fonts.value,
+                        deletedFontTombstones = repository.loadDeletedFontTombstones(),
                         ifMatchEtag = effectiveIfMatchEtag,
                     )
                     completedUploadAtMillis = nowMs
@@ -1153,6 +1204,7 @@ internal fun AppViewModel.syncToCloudImpl() {
     viewModelScope.launch(Dispatchers.IO) {
         try {
             val app = getApplication<android.app.Application>()
+            runCatching { syncPendingCustomAssetsBeforeUploadImpl(settings) }
             val styleSnapshot = buildPersistableStyle(_style.value)
             val ttsSnapshot = _ttsSettings.value
             pendingStyleToSave = null
@@ -1230,6 +1282,8 @@ internal fun AppViewModel.syncToCloudImpl() {
                 deletedBookTombstones = deletedTombstones,
                 recentRemovedTombstones = recentRemovedTombstones,
                 recentHiddenBeforeMillis = _recentHiddenBeforeMillis.value,
+                fonts = _fonts.value,
+                deletedFontTombstones = repository.loadDeletedFontTombstones(),
             )
             val updatedSettings = settings.copy(
                 enabled = true,
@@ -1338,6 +1392,7 @@ internal fun AppViewModel.scheduleSilentAutoCloudSyncImpl(
                     val localBooks = consumePendingPatchesInto(_books.value)
                     val currentStats = synchronized(readingStatsLock) { _readingStats.value }
                     val localTombstones = repository.loadDeletedBookTombstones()
+                    val localFontTombstones = repository.loadDeletedFontTombstones()
                     val localRecentRemovedTombstones = snapshotLocalRecentRemovedTombstones(localBooks)
                     val mergeResult = repository.mergeCloudSyncPayload(
                         payload = remotePayload,
@@ -1355,6 +1410,8 @@ internal fun AppViewModel.scheduleSilentAutoCloudSyncImpl(
                         localRecentRemovedTombstones = localRecentRemovedTombstones,
                         localRecentHiddenBookIds = _recentHiddenBookIds.value,
                         localRecentHiddenBeforeMillis = _recentHiddenBeforeMillis.value,
+                        localFonts = _fonts.value,
+                        localDeletedFontTombstones = localFontTombstones,
                     )
                     runCatching { veneraRepo?.importCloudSyncSnapshot(mergeResult.veneraSourcesSnapshot, overwriteExisting = false) }
                     runCatching { legadoRepo?.importCloudSyncSnapshot(mergeResult.legadoSourcesSnapshot, overwriteExisting = false) }
@@ -1386,7 +1443,14 @@ internal fun AppViewModel.scheduleSilentAutoCloudSyncImpl(
                     return@launch
                 }
 
-                // Step 2: Push merged state to cloud storage without disturbing active UI animations
+                // Step 2: Upload pending custom covers/fonts, then push merged state without disturbing UI
+                if (attempt == 0) {
+                    runCatching {
+                        kotlinx.coroutines.withTimeout(30_000L) {
+                            syncPendingCustomAssetsBeforeUploadImpl(settings)
+                        }
+                    }
+                }
                 val styleSnapshot = buildPersistableStyle(_style.value)
                 val ttsSnapshot = _ttsSettings.value
                 val booksSnapshot = synchronized(patchLock) {
@@ -1437,6 +1501,8 @@ internal fun AppViewModel.scheduleSilentAutoCloudSyncImpl(
                             deletedBookTombstones = repository.loadDeletedBookTombstones(),
                             recentRemovedTombstones = snapshotLocalRecentRemovedTombstones(booksSnapshot),
                             recentHiddenBeforeMillis = _recentHiddenBeforeMillis.value,
+                            fonts = _fonts.value,
+                            deletedFontTombstones = repository.loadDeletedFontTombstones(),
                             ifMatchEtag = effectiveIfMatchEtag,
                         )
                     }

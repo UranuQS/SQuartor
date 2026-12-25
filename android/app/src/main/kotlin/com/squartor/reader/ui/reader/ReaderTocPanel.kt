@@ -586,7 +586,16 @@ internal fun ReaderTocFloatingPanel(
             var renamingBookmarkId by remember { mutableStateOf<String?>(null) }
 
             val isSecondaryTabEmpty = if (isImageOnlyBook) book.bookmarks.isEmpty() else totalAnnotationsCount == 0
-            if (isSecondaryTabEmpty) {
+            AnimatedContent(
+                targetState = isSecondaryTabEmpty,
+                transitionSpec = {
+                    fadeIn(tween(220, delayMillis = 30, easing = FastOutSlowInEasing))
+                        .togetherWith(fadeOut(tween(150, easing = FastOutSlowInEasing)))
+                },
+                label = "tocSecondaryEmptyTransition",
+                modifier = Modifier.fillMaxSize(),
+            ) { emptyNow ->
+            if (emptyNow) {
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
@@ -727,11 +736,21 @@ internal fun ReaderTocFloatingPanel(
                         )
 
                         Column(modifier = Modifier.fillMaxSize()) {
-                            if (pageItems.isEmpty()) {
+                            AnimatedContent(
+                                targetState = pageItems.isEmpty(),
+                                transitionSpec = {
+                                    fadeIn(tween(200, easing = FastOutSlowInEasing))
+                                        .togetherWith(fadeOut(tween(140, easing = FastOutSlowInEasing)))
+                                },
+                                label = "tocFilterPageEmptyTransition",
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .weight(1f),
+                            ) { pageEmpty ->
+                            if (pageEmpty) {
                                 Box(
                                     modifier = Modifier
-                                        .fillMaxWidth()
-                                        .weight(1f)
+                                        .fillMaxSize()
                                         .padding(start = 14.dp, end = 14.dp, bottom = 14.dp),
                                     contentAlignment = Alignment.Center,
                                 ) {
@@ -748,13 +767,17 @@ internal fun ReaderTocFloatingPanel(
                                     userScrollEnabled = isInteractive,
                                     verticalArrangement = Arrangement.spacedBy(8.dp),
                                     modifier = Modifier
-                                        .fillMaxWidth()
-                                        .weight(1f)
+                                        .fillMaxSize()
                                         .padding(bottom = 12.dp)
                                         .then(pageScrollVeil),
                                     contentPadding = PaddingValues(start = 14.dp, end = 18.dp, top = 2.dp, bottom = 4.dp),
                                 ) {
                                 itemsIndexed(pageItems, key = { _, item -> item.key }) { _, item ->
+                                    Box(
+                                        modifier = Modifier.animateItem(
+                                            placementSpec = spring(dampingRatio = 0.86f, stiffness = 420f),
+                                        ),
+                                    ) {
                                     when (item) {
                                         is UnifiedAnnotationItem.BookmarkItem -> {
                                             val bm = item.bookmark
@@ -840,13 +863,16 @@ internal fun ReaderTocFloatingPanel(
                                             )
                                         }
                                     }
+                                    }
                                 }
+                            }
+                            }
                             }
                         }
                     }
                 }
             }
-        }
+            }
             } else if (targetIsWebComicChapters) {
                 ReaderWebComicChaptersDirectoryBody(
                     bookTitle = book.title,

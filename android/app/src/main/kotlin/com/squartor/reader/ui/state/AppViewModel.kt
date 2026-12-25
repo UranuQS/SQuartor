@@ -242,6 +242,16 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     val cloudBookBatchStatus: StateFlow<com.squartor.reader.data.CloudBookBatchStatus?> =
         _cloudBookBatchStatus.asStateFlow()
 
+    internal val _cloudStorageReport =
+        MutableStateFlow<com.squartor.reader.data.CloudStorageUsageReport?>(null)
+
+    val cloudStorageReport: StateFlow<com.squartor.reader.data.CloudStorageUsageReport?> =
+        _cloudStorageReport.asStateFlow()
+
+    internal val _cloudStorageBusy = MutableStateFlow(false)
+
+    val cloudStorageBusy: StateFlow<Boolean> = _cloudStorageBusy.asStateFlow()
+
     internal var cloudBookUploadJob: Job? = null
 
     internal val _storageStats = MutableStateFlow(
@@ -1432,6 +1442,10 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     fun downloadCloudBooks(bookIds: Set<String>) = downloadCloudBooksImpl(bookIds)
 
     fun evictLocalBookCopies(bookIds: Set<String>) = evictLocalBookCopiesImpl(bookIds)
+
+    fun inspectCloudStorageUsage() = inspectCloudStorageUsageImpl()
+
+    fun cleanCloudStorageOrphans() = cleanCloudStorageOrphansImpl()
 
     fun syncBidirectional() = syncBidirectionalImpl()
 

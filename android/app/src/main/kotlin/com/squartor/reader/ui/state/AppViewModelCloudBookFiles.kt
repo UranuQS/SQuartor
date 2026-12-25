@@ -1,12 +1,19 @@
 package com.squartor.reader.ui.state
 
 import androidx.lifecycle.viewModelScope
+import com.squartor.reader.data.BookRepositoryPersistence
+import com.squartor.reader.data.CloudAssetsSyncManager
 import com.squartor.reader.data.CloudBookBatchStatus
 import com.squartor.reader.data.CloudBookFileSyncManager
 import com.squartor.reader.data.CloudBookTransferKind
 import com.squartor.reader.data.CloudBookTransferState
+import com.squartor.reader.data.CloudSyncBackend
 import com.squartor.reader.data.CloudSyncBackendFactory
+import com.squartor.reader.data.CloudSyncMergeResult
+import com.squartor.reader.data.isUserEditedCustomCoverPath
 import com.squartor.reader.model.BookEntry
+import com.squartor.reader.model.CloudSyncSettings
+import com.squartor.reader.model.ImportedFont
 import com.squartor.reader.model.StorageStats
 import com.squartor.reader.ui.glass.CoverAssetCache
 import kotlinx.coroutines.Dispatchers
@@ -454,6 +461,331 @@ internal suspend fun AppViewModel.hydrateCloudOnlyCoversImpl(books: List<BookEnt
         if (book.id in updatedPaths) {
             CoverAssetCache.invalidateBook(book.id, null)
             runCatching { CoverAssetCache.ensureLoaded(book) }
+        }
+    }
+}
+
+/**
+ * Uploads any pending user-edited custom book covers (local + online) and imported custom fonts
+ * missing a content-addressed cloud key before `squartor-sync-v1.json` is pushed upward.
+ * Individual upload errors are swallowed so metadata sync is never blocked by one asset.
+ */
+internal suspend fun AppViewModel.syncPendingCustomAssetsBeforeUploadImpl(
+    settings: CloudSyncSettings,
+    backend: CloudSyncBackend = CloudSyncBackendFactory.create(settings),
+) {
+    if (!settings.configured) return
+
+    // 1. Upload un-uploaded user-edited custom covers for both local & online books
+    val booksSnapshot = _books.value
+    val coverKeyUpdates = LinkedHashMap<String, Pair<String, String>>() // bookId -> (expectedCoverPath, cloudCoverKey)
+    for (book in booksSnapshot) {
+        val coverPath = book.coverPath?.trim().orEmpty()
+        if (coverPath.isEmpty()) continue
+        val isCustom = with(BookRepositoryPersistence) { isUserEditedCustomCoverPath(coverPath) }
+        if (!isCustom) continue
+        if (CloudAssetsSyncManager.isCustomCloudCoverKey(book.cloudCoverKey)) continue
+        if (!File(coverPath).isFile) continue
+        val uploadedKey = runCatching {
+            CloudAssetsSyncManager.uploadCustomCoverIfNeeded(
+                settings = settings,
+                coverPath = coverPath,
+                existingCloudCoverKey = book.cloudCoverKey,
+                backend = backend,
+            )
+        }.getOrNull()
+        if (!uploadedKey.isNullOrBlank()) {
+            coverKeyUpdates[book.id] = coverPath to uploadedKey
+        }
+    }
+    if (coverKeyUpdates.isNotEmpty()) {
+        val nextBooks = synchronized(patchLock) {
+            val cur = consumePendingPatchesLocked(_books.value)
+            cur.map { existing ->
+                val pair = coverKeyUpdates[existing.id]
+                if (pair != null && existing.coverPath == pair.first && existing.cloudCoverKey != pair.second) {
+                    existing.copy(cloudCoverKey = pair.second)
+                } else {
+                    existing
+                }
+            }.also { _books.value = it }
+        }
+        repository.saveBooksSync(nextBooks)
+    }
+
+    // 2. Upload imported custom UI/reader fonts missing a content-addressed cloud key
+    val fontsSnapshot = _fonts.value
+    val fontKeyUpdates = LinkedHashMap<String, String>() // font.path -> cloudKey
+    for (font in fontsSnapshot) {
+        if (CloudAssetsSyncManager.isValidCloudFontKey(font.cloudKey)) continue
+        if (font.path.isBlank() || !File(font.path).exists()) continue
+        val outcome = runCatching {
+            CloudAssetsSyncManager.uploadFontToCloud(
+                repo = repository,
+                font = font,
+                backend = backend,
+            )
+        }.getOrNull()
+        if (outcome != null && CloudAssetsSyncManager.isValidCloudFontKey(outcome.cloudKey)) {
+            fontKeyUpdates[font.path] = outcome.cloudKey
+        }
+    }
+    if (fontKeyUpdates.isNotEmpty()) {
+        val nextFonts = _fonts.value.map { existing ->
+            val key = fontKeyUpdates[existing.path]
+            if (key != null && existing.cloudKey != key) existing.copy(cloudKey = key) else existing
+        }
+        _fonts.value = nextFonts
+        repository.saveFonts(nextFonts)
+    }
+}
+
+/**
+ * Hydrates synced custom edited covers (both local & online books) and synced custom UI/reader
+ * fonts after a cloud pull/merge, invalidating cover/font caches and hot-applying active fonts.
+ */
+internal suspend fun AppViewModel.hydrateSyncedCustomCoversAndFontsImpl(
+    mergeResult: CloudSyncMergeResult,
+) {
+    val settings = _cloudSyncSettings.value
+    if (!settings.configured) return
+    val backend = CloudSyncBackendFactory.create(settings)
+
+    // 1. Custom edited covers (local + online books)
+    val coverTargets = _books.value.filter { book ->
+        val key = book.cloudCoverKey
+        if (!CloudAssetsSyncManager.isCustomCloudCoverKey(key)) return@filter false
+        val path = book.coverPath?.trim().orEmpty()
+        val fileExists = path.isNotEmpty() && File(path).isFile
+        val isCustomFile = with(BookRepositoryPersistence) { isUserEditedCustomCoverPath(path) }
+        book.id in mergeResult.updatedCustomCoverBookIds || !fileExists || !isCustomFile
+    }
+    if (coverTargets.isNotEmpty()) {
+        val downloadedCovers = LinkedHashMap<String, Pair<String, String>>() // bookId -> (expectedKey, newCoverPath)
+        for (book in coverTargets) {
+            val coverKey = book.cloudCoverKey ?: continue
+            val newPath = runCatching {
+                CloudAssetsSyncManager.downloadCustomCloudCover(
+                    repo = repository,
+                    book = book,
+                    coverKey = coverKey,
+                    backend = backend,
+                )
+            }.getOrNull()
+            if (!newPath.isNullOrBlank()) {
+                downloadedCovers[book.id] = coverKey to newPath
+            }
+        }
+        if (downloadedCovers.isNotEmpty()) {
+            val prevPaths = HashMap<String, String?>()
+            val updatedList = synchronized(patchLock) {
+                val cur = consumePendingPatchesLocked(_books.value)
+                cur.map { existing ->
+                    val pair = downloadedCovers[existing.id]
+                    if (pair != null && existing.cloudCoverKey == pair.first && existing.coverPath != pair.second) {
+                        prevPaths[existing.id] = existing.coverPath
+                        existing.copy(coverPath = pair.second)
+                    } else {
+                        existing
+                    }
+                }.also { _books.value = it }
+            }
+            if (prevPaths.isNotEmpty()) {
+                repository.saveBooksSync(updatedList)
+                for (book in updatedList) {
+                    if (book.id in prevPaths) {
+                        val oldPath = prevPaths[book.id]
+                        if (!oldPath.isNullOrBlank()) {
+                            com.squartor.reader.ui.screens.CoverBitmapCache.remove(oldPath)
+                        }
+                        CoverAssetCache.invalidateBook(book.id, oldPath)
+                        runCatching { CoverAssetCache.ensureLoaded(book) }
+                    }
+                }
+            }
+        }
+    }
+
+    // 2. Synced custom UI & reader fonts
+    if (mergeResult.remoteFontsToHydrate.isNotEmpty()) {
+        val downloadedFonts = ArrayList<ImportedFont>()
+        for (meta in mergeResult.remoteFontsToHydrate) {
+            val already = _fonts.value.firstOrNull {
+                it.cloudKey == meta.cloudKey && File(it.path).exists()
+            }
+            if (already != null) continue
+            val imported = runCatching {
+                CloudAssetsSyncManager.downloadFontFromCloud(
+                    repo = repository,
+                    meta = meta,
+                    backend = backend,
+                )
+            }.getOrNull()
+            if (imported != null) {
+                downloadedFonts.add(imported)
+            }
+        }
+        if (downloadedFonts.isNotEmpty()) {
+            val mergedFonts = _fonts.value.toMutableList()
+            val replacedOld = ArrayList<ImportedFont>()
+            for (dl in downloadedFonts) {
+                val oldMatches = mergedFonts.filter {
+                    it.cloudKey == dl.cloudKey || it.path == dl.path || it.name.equals(dl.name, ignoreCase = true)
+                }
+                for (old in oldMatches) {
+                    if (old.path != dl.path) replacedOld.add(old)
+                }
+                mergedFonts.removeAll {
+                    it.cloudKey == dl.cloudKey || it.path == dl.path || it.name.equals(dl.name, ignoreCase = true)
+                }
+                mergedFonts.add(dl)
+                com.squartor.reader.ui.theme.evictCachedUiFontFamily(dl.path)
+            }
+            _fonts.value = mergedFonts
+            repository.saveFonts(mergedFonts)
+            for (old in replacedOld) {
+                com.squartor.reader.ui.theme.evictCachedUiFontFamily(old.path)
+                repository.deleteFontFile(old)
+            }
+        }
+    }
+
+    // 3. Hot-apply synced active UI / reader font once hydrated locally (preserving LWW timestamps)
+    if (mergeResult.shouldApplyRemoteAppFont || mergeResult.shouldApplyRemoteReaderFont) {
+        val currentFonts = _fonts.value
+        var nextStyle = _style.value
+        var changed = false
+        if (mergeResult.shouldApplyRemoteAppFont) {
+            val key = mergeResult.pendingRemoteAppFontCloudKey
+            val matched = currentFonts.firstOrNull { it.cloudKey == key && File(it.path).exists() }
+            if (matched != null && nextStyle.appFontPath != matched.path) {
+                nextStyle = nextStyle.copy(
+                    appFontPath = matched.path,
+                    appFontName = mergeResult.pendingRemoteAppFontName ?: matched.name,
+                )
+                com.squartor.reader.ui.theme.evictCachedUiFontFamily(matched.path)
+                changed = true
+            }
+        }
+        if (mergeResult.shouldApplyRemoteReaderFont) {
+            val key = mergeResult.pendingRemoteReaderFontCloudKey
+            val matched = currentFonts.firstOrNull { it.cloudKey == key && File(it.path).exists() }
+            if (matched != null && nextStyle.fontPath != matched.path) {
+                nextStyle = nextStyle.copy(
+                    fontPath = matched.path,
+                    fontName = mergeResult.pendingRemoteReaderFontName ?: matched.name,
+                )
+                changed = true
+            }
+        }
+        if (changed) {
+            val persisted = buildPersistableStyle(nextStyle)
+            styleSaveJob?.cancel()
+            pendingStyleToSave = null
+            _style.value = persisted
+            repository.saveStyle(
+                persisted,
+                updatedAtMillis = mergeResult.styleUpdatedAtMillis.takeIf { it > 0L } ?: System.currentTimeMillis(),
+                touchTimestamp = false,
+                fieldTimestampsOverride = mergeResult.styleFieldTimestamps.takeIf { it.isNotEmpty() },
+            )
+        }
+    }
+}
+
+internal fun AppViewModel.inspectCloudStorageUsageImpl() {
+    if (_cloudStorageBusy.value) return
+    val settings = _cloudSyncSettings.value
+    if (!settings.configured) {
+        _errorMessage.value = settings.missingConfigHint
+        return
+    }
+    _cloudStorageBusy.value = true
+    viewModelScope.launch(Dispatchers.IO) {
+        try {
+            val report = CloudAssetsSyncManager.inspectCloudStorageUsage(
+                settings = settings,
+                localBooks = _books.value,
+                localFonts = _fonts.value,
+                pendingLocalBooks = repository.loadPendingCloudBooks(),
+            )
+            _cloudStorageReport.value = report
+            _errorMessage.value = null
+            if (!report.supportsListing) {
+                _syncFeedbackMessage.value = "当前云存储服务器不支持目录统计"
+            }
+        } catch (t: Throwable) {
+            _errorMessage.value = t.message?.takeIf { it.isNotBlank() } ?: "统计云端空间失败"
+        } finally {
+            _cloudStorageBusy.value = false
+        }
+    }
+}
+
+internal fun AppViewModel.cleanCloudStorageOrphansImpl() {
+    if (_cloudStorageBusy.value) return
+    val settings = _cloudSyncSettings.value
+    if (!settings.configured) {
+        _errorMessage.value = settings.missingConfigHint
+        return
+    }
+    _cloudStorageBusy.value = true
+    viewModelScope.launch(Dispatchers.IO) {
+        try {
+            val backend = CloudSyncBackendFactory.create(settings)
+            // Always re-verify references against the latest remote manifest immediately before deletion.
+            val freshReport = CloudAssetsSyncManager.inspectCloudStorageUsage(
+                settings = settings,
+                localBooks = _books.value,
+                localFonts = _fonts.value,
+                pendingLocalBooks = repository.loadPendingCloudBooks(),
+                backend = backend,
+            )
+            if (!freshReport.supportsListing) {
+                _cloudStorageReport.value = freshReport
+                _syncFeedbackMessage.value = "当前云存储服务器不支持目录清理"
+                return@launch
+            }
+            if (freshReport.orphanKeys.isEmpty()) {
+                _cloudStorageReport.value = freshReport
+                _syncFeedbackMessage.value = "云端暂无可清理的冗余文件"
+                return@launch
+            }
+            val expectedFreedBytes = freshReport.orphanBytes
+            val (deleted, failed) = CloudAssetsSyncManager.deleteCloudOrphanObjects(
+                orphanKeys = freshReport.orphanKeys,
+                backend = backend,
+            )
+            val updatedReport = runCatching {
+                CloudAssetsSyncManager.inspectCloudStorageUsage(
+                    settings = settings,
+                    localBooks = _books.value,
+                    localFonts = _fonts.value,
+                    pendingLocalBooks = repository.loadPendingCloudBooks(),
+                    backend = backend,
+                )
+            }.getOrElse {
+                freshReport.copy(
+                    orphanKeys = emptyList(),
+                    orphanBytes = 0L,
+                    totalBytes = (freshReport.totalBytes - expectedFreedBytes).coerceAtLeast(0L),
+                )
+            }
+            _cloudStorageReport.value = updatedReport
+            _errorMessage.value = null
+            _syncFeedbackMessage.value = buildString {
+                append("已清理 $deleted 个云端冗余文件")
+                if (expectedFreedBytes > 0L && failed == 0) {
+                    append("，释放约 ${StorageStats.formatBytes(expectedFreedBytes)}")
+                }
+                if (failed > 0) {
+                    append("（$failed 个删除失败）")
+                }
+            }
+        } catch (t: Throwable) {
+            _errorMessage.value = t.message?.takeIf { it.isNotBlank() } ?: "清理云端冗余文件失败"
+        } finally {
+            _cloudStorageBusy.value = false
         }
     }
 }

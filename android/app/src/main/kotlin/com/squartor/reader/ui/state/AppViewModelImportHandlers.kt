@@ -3,6 +3,9 @@ package com.squartor.reader.ui.state
 import android.net.Uri
 import androidx.lifecycle.viewModelScope
 import com.squartor.reader.data.BookRepository
+import com.squartor.reader.data.BookRepositoryPersistence
+import com.squartor.reader.data.CloudAssetsSyncManager
+import com.squartor.reader.data.isUserEditedCustomCoverPath
 import com.squartor.reader.model.BookBookmark
 import com.squartor.reader.model.BookEntry
 import com.squartor.reader.model.BookStorageMode
@@ -33,6 +36,7 @@ internal fun AppViewModel.syncFromCloudImpl() {
             val localBooks = consumePendingPatchesInto(_books.value)
             val currentStats = synchronized(readingStatsLock) { _readingStats.value }
             val localTombstones = repository.loadDeletedBookTombstones()
+            val localFontTombstones = repository.loadDeletedFontTombstones()
             val localRecentRemovedTombstones = snapshotLocalRecentRemovedTombstones(localBooks)
             val mergeResult = repository.mergeCloudSyncPayload(
                 payload = payload,
@@ -47,6 +51,8 @@ internal fun AppViewModel.syncFromCloudImpl() {
                 localRecentRemovedTombstones = localRecentRemovedTombstones,
                 localRecentHiddenBookIds = _recentHiddenBookIds.value,
                 localRecentHiddenBeforeMillis = _recentHiddenBeforeMillis.value,
+                localFonts = _fonts.value,
+                localDeletedFontTombstones = localFontTombstones,
             )
 
             // 1. Restore comic & novel sources + configs + cookies BEFORE refreshing online book covers
@@ -229,6 +235,17 @@ internal suspend fun AppViewModel.applyMergedCloudSyncResultImpl(
     if (mergeResult.deletedBookTombstonesChanged) {
         repository.saveDeletedBookTombstones(mergeResult.deletedBookTombstones)
     }
+    if (mergeResult.deletedFontTombstonesChanged) {
+        repository.saveDeletedFontTombstones(mergeResult.deletedFontTombstones)
+    }
+    if (mergeResult.fontsChanged && mergeResult.fonts != null) {
+        _fonts.value = mergeResult.fonts
+        repository.saveFonts(mergeResult.fonts)
+        for (removedFont in mergeResult.deletedLocalFonts) {
+            com.squartor.reader.ui.theme.evictCachedUiFontFamily(removedFont.path)
+            repository.deleteFontFile(removedFont)
+        }
+    }
     if (mergeResult.recentRemovedTombstonesChanged) {
         repository.saveRecentRemovedTombstones(mergeResult.recentRemovedTombstones)
         synchronized(recentRemovedTombstonesOverlayLock) {
@@ -257,7 +274,8 @@ internal suspend fun AppViewModel.applyMergedCloudSyncResultImpl(
     }
 
     val missingShelfOnlineBooks = mergeResult.books.filter { book ->
-        book.id in mergeResult.addedOnlineBookIds || book.hasMissingOnlineCover()
+        !com.squartor.reader.data.CloudAssetsSyncManager.isCustomCloudCoverKey(book.cloudCoverKey) &&
+            (book.id in mergeResult.addedOnlineBookIds || book.hasMissingOnlineCover())
     }
     val missingTransientOnlineBooks = _recentTransientBooks.value.filter { it.hasMissingOnlineCover() }
     if (missingShelfOnlineBooks.isNotEmpty() || missingTransientOnlineBooks.isNotEmpty()) {
@@ -272,6 +290,7 @@ internal suspend fun AppViewModel.applyMergedCloudSyncResultImpl(
     val missingCloudOnlyCoverBooks = mergeResult.books.filter { book ->
         book.isCloudOnly &&
             !book.cloudCoverKey.isNullOrBlank() &&
+            !com.squartor.reader.data.CloudAssetsSyncManager.isCustomCloudCoverKey(book.cloudCoverKey) &&
             (book.id in mergeResult.addedCloudOnlyBookIds ||
                 book.coverPath.isNullOrBlank() ||
                 !File(book.coverPath).exists())
@@ -279,6 +298,25 @@ internal suspend fun AppViewModel.applyMergedCloudSyncResultImpl(
     if (missingCloudOnlyCoverBooks.isNotEmpty()) {
         viewModelScope.launch(Dispatchers.IO) {
             hydrateCloudOnlyCoversImpl(missingCloudOnlyCoverBooks)
+        }
+    }
+
+    val needsCustomCoverOrFontHydration =
+        mergeResult.updatedCustomCoverBookIds.isNotEmpty() ||
+            mergeResult.remoteFontsToHydrate.isNotEmpty() ||
+            mergeResult.shouldApplyRemoteAppFont ||
+            mergeResult.shouldApplyRemoteReaderFont ||
+            mergeResult.books.any { book ->
+                com.squartor.reader.data.CloudAssetsSyncManager.isCustomCloudCoverKey(book.cloudCoverKey) &&
+                    (book.coverPath.isNullOrBlank() ||
+                        !File(book.coverPath).isFile ||
+                        !with(BookRepositoryPersistence) {
+                            isUserEditedCustomCoverPath(book.coverPath)
+                        })
+            }
+    if (needsCustomCoverOrFontHydration) {
+        viewModelScope.launch(Dispatchers.IO) {
+            hydrateSyncedCustomCoversAndFontsImpl(mergeResult)
         }
     }
 
@@ -539,7 +577,10 @@ internal suspend fun AppViewModel.restoreReconstructedOnlineCoversImpl(
             val current = consumePendingPatchesLocked(_books.value)
             current.map { b ->
                 val path = shelfCoverUpdates[b.id]
-                if (path != null && (b.coverPath.isNullOrBlank() || !File(b.coverPath).isFile)) {
+                val keepUserCustom = with(BookRepositoryPersistence) {
+                    isUserEditedCustomCoverPath(b.coverPath)
+                } || CloudAssetsSyncManager.isCustomCloudCoverKey(b.cloudCoverKey)
+                if (path != null && !keepUserCustom && (b.coverPath.isNullOrBlank() || !File(b.coverPath).isFile)) {
                     b.copy(coverPath = path).also { updatedBooks.add(it) }
                 } else {
                     b

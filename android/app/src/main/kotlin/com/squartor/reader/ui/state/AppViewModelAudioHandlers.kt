@@ -809,17 +809,19 @@ internal fun AppViewModel.exportBookAnnotationsMarkdownImpl(bookId: String): Str
 internal fun AppViewModel.importFontFileImpl(file: File) {
     viewModelScope.launch(Dispatchers.IO) {
         try {
-            val imported = repository.importFontFile(file)
-            if (imported == null) {
+            val importedRaw = repository.importFontFile(file)
+            if (importedRaw == null) {
                 _errorMessage.value = "不支持的字体文件格式（仅支持 TTF/OTF）"
                 return@launch
             }
+            val imported = importedRaw.copy(importedAtMillis = System.currentTimeMillis())
             val existing = _fonts.value.filterNot {
                 it.path == imported.path || it.name.equals(imported.name, ignoreCase = true)
             }
             val nextFonts = existing + imported
             _fonts.value = nextFonts
             repository.saveFonts(nextFonts)
+            repository.clearDeletedFontTombstones(listOf(imported))
 
             val nextStyle = buildPersistableStyle(
                 _style.value.copy(
@@ -832,6 +834,26 @@ internal fun AppViewModel.importFontFileImpl(file: File) {
             _style.value = nextStyle
             repository.saveStyle(nextStyle)
             _errorMessage.value = null
+            val syncSettings = _cloudSyncSettings.value
+            if (syncSettings.configured) {
+                val uploaded = runCatching {
+                    com.squartor.reader.data.CloudAssetsSyncManager.uploadFontToCloud(
+                        repo = repository,
+                        font = imported,
+                        backend = com.squartor.reader.data.CloudSyncBackendFactory.create(syncSettings),
+                    )
+                }.getOrNull()
+                if (uploaded != null) {
+                    val syncedFont = imported.copy(cloudKey = uploaded.cloudKey)
+                    val updatedFonts = _fonts.value.map { cur ->
+                        if (cur.path == imported.path) syncedFont else cur
+                    }
+                    _fonts.value = updatedFonts
+                    repository.saveFonts(updatedFonts)
+                    repository.clearDeletedFontTombstones(listOf(syncedFont))
+                }
+                markLocalCloudStateDirty()
+            }
         } catch (t: Throwable) {
             _errorMessage.value = "导入字体失败：${t.message ?: "未知错误"}"
         } finally {
@@ -871,23 +893,28 @@ internal fun AppViewModel.registerImportedFontImpl(
     applyAsReaderFont: Boolean,
 ) {
     if (font.path.isBlank()) return
+    val normalizedFont = if (font.importedAtMillis > 0L) {
+        font
+    } else {
+        font.copy(importedAtMillis = System.currentTimeMillis())
+    }
     val existing = _fonts.value.filterNot {
-        it.path == font.path || it.name.equals(font.name, ignoreCase = true)
+        it.path == normalizedFont.path || it.name.equals(normalizedFont.name, ignoreCase = true)
     }
     val replacedOld = _fonts.value.filter {
-        it.path != font.path && it.name.equals(font.name, ignoreCase = true)
+        it.path != normalizedFont.path && it.name.equals(normalizedFont.name, ignoreCase = true)
     }
-    val nextFonts = existing + font
+    val nextFonts = existing + normalizedFont
     _fonts.value = nextFonts
 
     var nextStyle = _style.value
     var styleChanged = false
     if (applyAsUiFont) {
-        nextStyle = nextStyle.copy(appFontName = font.name, appFontPath = font.path)
+        nextStyle = nextStyle.copy(appFontName = normalizedFont.name, appFontPath = normalizedFont.path)
         styleChanged = true
     }
     if (applyAsReaderFont) {
-        nextStyle = nextStyle.copy(fontName = font.name, fontPath = font.path)
+        nextStyle = nextStyle.copy(fontName = normalizedFont.name, fontPath = normalizedFont.path)
         styleChanged = true
     }
     if (styleChanged) {
@@ -900,6 +927,7 @@ internal fun AppViewModel.registerImportedFontImpl(
 
     viewModelScope.launch(Dispatchers.IO) {
         repository.saveFonts(nextFonts)
+        repository.clearDeletedFontTombstones(listOf(normalizedFont))
         if (styleChanged) {
             repository.saveStyle(nextStyle)
         }
@@ -908,6 +936,26 @@ internal fun AppViewModel.registerImportedFontImpl(
             repository.deleteFontFile(oldFont)
         }
         _storageStats.value = repository.calculateStorageStats(_books.value)
+        val syncSettings = _cloudSyncSettings.value
+        if (syncSettings.configured) {
+            val uploaded = runCatching {
+                com.squartor.reader.data.CloudAssetsSyncManager.uploadFontToCloud(
+                    repo = repository,
+                    font = normalizedFont,
+                    backend = com.squartor.reader.data.CloudSyncBackendFactory.create(syncSettings),
+                )
+            }.getOrNull()
+            if (uploaded != null) {
+                val syncedFont = normalizedFont.copy(cloudKey = uploaded.cloudKey)
+                val updatedFonts = _fonts.value.map { cur ->
+                    if (cur.path == normalizedFont.path) syncedFont else cur
+                }
+                _fonts.value = updatedFonts
+                repository.saveFonts(updatedFonts)
+                repository.clearDeletedFontTombstones(listOf(syncedFont))
+            }
+            markLocalCloudStateDirty()
+        }
     }
 }
 
@@ -934,10 +982,12 @@ internal fun AppViewModel.deleteFontImpl(font: ImportedFont) {
 
     viewModelScope.launch(Dispatchers.IO) {
         repository.saveFonts(nextFonts)
+        repository.recordDeletedFontTombstones(listOf(font))
         if (styleChanged) {
             repository.saveStyle(currentStyle)
         }
         repository.deleteFontFile(font)
         _storageStats.value = repository.calculateStorageStats(_books.value)
+        markLocalCloudStateDirty()
     }
 }

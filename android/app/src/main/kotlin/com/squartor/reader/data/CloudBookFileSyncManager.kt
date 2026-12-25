@@ -167,18 +167,32 @@ internal object CloudBookFileSyncManager {
             onProgress?.invoke(0.95f)
 
             var uploadedCoverKey: String? = book.cloudCoverKey?.takeIf { it.isNotBlank() }
-            val coverBytes = encodeBookCoverThumbnailJpeg(book.coverPath)
-            if (coverBytes != null) {
+            val hasCustomUserCover = with(BookRepositoryPersistence) {
+                isUserEditedCustomCoverPath(book.coverPath)
+            }
+            if (hasCustomUserCover) {
                 runCatching {
-                    val coverHead = runCatching { backend.headObject(coverKeyCandidate) }.getOrNull()
-                    if (coverHead?.exists != true) {
-                        backend.putObject(
-                            relativePath = coverKeyCandidate,
-                            bytes = coverBytes,
-                            contentType = "image/jpeg",
-                        )
+                    CloudAssetsSyncManager.uploadCustomCoverIfNeeded(
+                        settings = settings,
+                        coverPath = book.coverPath,
+                        existingCloudCoverKey = uploadedCoverKey,
+                        backend = backend,
+                    )?.let { uploadedCoverKey = it }
+                }
+            } else {
+                val coverBytes = encodeBookCoverThumbnailJpeg(book.coverPath)
+                if (coverBytes != null) {
+                    runCatching {
+                        val coverHead = runCatching { backend.headObject(coverKeyCandidate) }.getOrNull()
+                        if (coverHead?.exists != true) {
+                            backend.putObject(
+                                relativePath = coverKeyCandidate,
+                                bytes = coverBytes,
+                                contentType = "image/jpeg",
+                            )
+                        }
+                        uploadedCoverKey = coverKeyCandidate
                     }
-                    uploadedCoverKey = coverKeyCandidate
                 }
             }
             onProgress?.invoke(1f)

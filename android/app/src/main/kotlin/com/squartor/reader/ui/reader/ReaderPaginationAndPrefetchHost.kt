@@ -169,6 +169,11 @@ internal fun rememberReaderPaginationPipeline(
     val prevChapterImgVer = chapterImageVersions[currentChapterIndex - 1] ?: 0
     val nextChapterImgVer = chapterImageVersions[currentChapterIndex + 1] ?: 0
     val liveActivePageAnchorRef = remember(book.id) { arrayOfNulls<ReaderLivePageAnchor>(1) }
+    // Pinned reflow anchor prevents "floor-ratchet" backward drift across repeated layout switches
+    // (e.g. toggling verticalWriting ON/OFF, or tweaking fontSize/margins back and forth):
+    // captured on the first style reflow and preserved until the user actually flips/scrolls/jumps.
+    val pinnedReflowAnchorRef = remember(book.id) { arrayOfNulls<ReaderLivePageAnchor>(1) }
+    val reflowSnappingRef = remember(book.id) { booleanArrayOf(false) }
 
     val scrollBackBuffer = if (detectedImageBook) 4 else 1
     var scrollWindowStartChapter by remember(book.id) {
@@ -229,10 +234,22 @@ internal fun rememberReaderPaginationPipeline(
             val prevPagesSize = prevPagesForChapter?.size ?: 0
             val isImageOnlyRepagination = hadPagesBefore && chapterBaseSigMap[currentChapterIndex] == paginationSignature
             val liveAnchor = liveActivePageAnchorRef[0]?.takeIf { it.chapterIndex == currentChapterIndex }
+            val pinnedAnchorAtStart = pinnedReflowAnchorRef[0]?.takeIf { it.chapterIndex == currentChapterIndex }
             val liveAnchorOffset = liveAnchor?.startCharOffset?.takeIf { it >= 0 }
-            val effectiveAnchorOffset = liveAnchorOffset
+            val effectiveAnchorOffset = pinnedAnchorAtStart?.startCharOffset?.takeIf { it >= 0 }
+                ?: liveAnchorOffset
                 ?: if (contentState.anchorChapterIndex == currentChapterIndex) contentState.anchorCharOffset else -1
-            val isReflow = hadPagesBefore && (liveAnchor != null || effectiveAnchorOffset >= 0)
+            val isReflow = hadPagesBefore && (pinnedAnchorAtStart != null || liveAnchor != null || effectiveAnchorOffset >= 0)
+            if (isReflow && !isImageOnlyRepagination && pinnedAnchorAtStart == null) {
+                pinnedReflowAnchorRef[0] = liveAnchor ?: ReaderLivePageAnchor(
+                    chapterIndex = currentChapterIndex,
+                    pageIndexInChapter = contentState.pendingTargetPage,
+                    startCharOffset = effectiveAnchorOffset,
+                    leadImageSrc = null,
+                    isImageOnlyPage = false,
+                    startsWithImage = false,
+                )
+            }
             val pages = (if (currentBlocks.isNotEmpty()) {
                 ReaderPreloadCache.getPages(book.id, currentChapterIndex, currentTargetSignature)
             } else {
@@ -281,7 +298,9 @@ internal fun rememberReaderPaginationPipeline(
                 val userLeftChapter = contentState.currentChapterIndex != currentChapterIndex ||
                     (latestLive != null && latestLive.chapterIndex != currentChapterIndex)
                 if (!userLeftChapter) {
-                    val freshLiveAnchor = latestLive?.takeIf { it.chapterIndex == currentChapterIndex }
+                    val activePinnedAnchor = pinnedReflowAnchorRef[0]?.takeIf { it.chapterIndex == currentChapterIndex }
+                    val freshLiveAnchor = activePinnedAnchor
+                        ?: latestLive?.takeIf { it.chapterIndex == currentChapterIndex }
                         ?: liveAnchor
                     val freshAnchorOffset = freshLiveAnchor?.startCharOffset?.takeIf { it >= 0 }
                         ?: effectiveAnchorOffset
@@ -972,6 +991,7 @@ internal fun rememberReaderPaginationPipeline(
 
             // 1. Explicit external jump (TOC, Bookmark, Seekbar, initial open, mode switch)
             if (contentState.handledJumpEpoch != contentState.externalJumpEpoch) {
+                pinnedReflowAnchorRef[0] = null
                 val nextWindow = buildPagerWindow(
                     centerChapter = contentState.currentChapterIndex,
                     targetPageInCenter = contentState.pendingTargetPage,
@@ -996,6 +1016,7 @@ internal fun rememberReaderPaginationPipeline(
             // so a background image-decode reflow from the previous chapter never teleports the user
             // back across the chapter boundary after fast cross-chapter flipping!
             if (currentSlot != null && currentSlot.chapterIndex != pagerWindowState.centerChapterIndex) {
+                pinnedReflowAnchorRef[0] = null
                 val newCenter = currentSlot.chapterIndex.coerceIn(0, chapterCount - 1)
                 val targetPage = currentSlot.pageIndexInChapter
                 if (contentState.pendingReflowTarget?.first != newCenter) {
@@ -1030,8 +1051,10 @@ internal fun rememberReaderPaginationPipeline(
                 val slotLeftReflowChapter = currentSlot != null && !currentSlot.isPlaceholder &&
                     currentSlot.chapterIndex != reflowTarget.first
                 if (slotLeftReflowChapter || (latestLive != null && latestLive.chapterIndex != reflowTarget.first)) {
+                    pinnedReflowAnchorRef[0] = null
                     contentState.pendingReflowTarget = null
                 } else {
+                    val pinnedAnchor = pinnedReflowAnchorRef[0]?.takeIf { it.chapterIndex == contentState.currentChapterIndex }
                     val liveSlotAnchor = currentSlot?.takeIf {
                         !it.isPlaceholder && it.chapterIndex == contentState.currentChapterIndex && it.page != null
                     }?.let { s ->
@@ -1045,7 +1068,8 @@ internal fun rememberReaderPaginationPipeline(
                             startsWithImage = p.elements.firstOrNull() is PageElement.ImageSlice,
                         )
                     }
-                    val latestLiveAnchor = liveSlotAnchor
+                    val latestLiveAnchor = pinnedAnchor
+                        ?: liveSlotAnchor
                         ?: latestLive?.takeIf { it.chapterIndex == contentState.currentChapterIndex }
                     val targetPage = if (latestLiveAnchor != null) {
                         resolveReflowTargetPageIndex(
@@ -1064,7 +1088,12 @@ internal fun rememberReaderPaginationPipeline(
                         directStream = false,
                         spreadSlots = spreadSlots,
                     )
-                    applyWindowAndSnap(nextWindow)
+                    reflowSnappingRef[0] = true
+                    try {
+                        applyWindowAndSnap(nextWindow)
+                    } finally {
+                        reflowSnappingRef[0] = false
+                    }
                     val resolvedSlot = nextWindow.slots.getOrNull(nextWindow.initialWindowIndex)
                     if (resolvedSlot != null && !resolvedSlot.isPlaceholder) {
                         contentState.pendingTargetPage = resolvedSlot.pageIndexInChapter
@@ -1078,7 +1107,9 @@ internal fun rememberReaderPaginationPipeline(
             val targetInCurr = when {
                 currentSlot == null || currentSlot.isPlaceholder -> contentState.pendingTargetPage
                 liveComposedPages.isNotEmpty() && currentSlot.pageCountInChapter != liveComposedPages.size -> {
-                    val liveAnchor = liveActivePageAnchorRef[0]?.takeIf { it.chapterIndex == contentState.currentChapterIndex }
+                    val pinnedAnchor = pinnedReflowAnchorRef[0]?.takeIf { it.chapterIndex == contentState.currentChapterIndex }
+                    val liveAnchor = pinnedAnchor
+                        ?: liveActivePageAnchorRef[0]?.takeIf { it.chapterIndex == contentState.currentChapterIndex }
                     val effectiveOffset = liveAnchor?.startCharOffset?.takeIf { it >= 0 }
                         ?: if (contentState.anchorChapterIndex == contentState.currentChapterIndex) contentState.anchorCharOffset else -1
                     val fallbackPage = if (liveAnchor != null) {
@@ -1110,7 +1141,12 @@ internal fun rememberReaderPaginationPipeline(
             )
             val sameTopology = candidateWindow.hasSameWindowTopology(pagerWindowState)
             if (!sameTopology) {
-                applyWindowAndSnap(candidateWindow)
+                reflowSnappingRef[0] = true
+                try {
+                    applyWindowAndSnap(candidateWindow)
+                } finally {
+                    reflowSnappingRef[0] = false
+                }
                 val resolvedSlot = candidateWindow.slots.getOrNull(candidateWindow.initialWindowIndex)
                 if (resolvedSlot != null && !resolvedSlot.isPlaceholder) {
                     contentState.pendingTargetPage = resolvedSlot.pageIndexInChapter
@@ -1366,7 +1402,12 @@ internal fun rememberReaderPaginationPipeline(
                 scrollStreamItems.indexOfFirst { it.key == targetKey }
             }
             if (targetIdx >= 0) {
-                scrollListState.scrollToItem(targetIdx, 0)
+                reflowSnappingRef[0] = true
+                try {
+                    scrollListState.scrollToItem(targetIdx, 0)
+                } finally {
+                    reflowSnappingRef[0] = false
+                }
                 scrollAnchorHolder.key = targetKey
                 scrollAnchorHolder.offset = 0
                 contentState.pendingTargetPage = resolvedPage
@@ -1592,7 +1633,8 @@ internal fun rememberReaderPaginationPipeline(
             } else {
                 visibleScrollItem?.pageIndexInChapter ?: contentState.pendingTargetPage
             }
-            val liveFlowAnchor = liveActivePageAnchorRef[0]?.takeIf { it.chapterIndex == activeCh }
+            val liveFlowAnchor = pinnedReflowAnchorRef[0]?.takeIf { it.chapterIndex == activeCh }
+                ?: liveActivePageAnchorRef[0]?.takeIf { it.chapterIndex == activeCh }
             val activePage = if (!chPages.isNullOrEmpty()) {
                 resolveReflowTargetPageIndex(
                     pages = chPages,
@@ -1721,8 +1763,31 @@ internal fun rememberReaderPaginationPipeline(
             }
         }.distinctUntilChanged().collect { anchor ->
             if (anchor != null) {
-                contentState.anchorChapterIndex = anchor.first
-                contentState.anchorCharOffset = anchor.second
+                val pinned = pinnedReflowAnchorRef[0]
+                if (pinned != null && pinned.chapterIndex == anchor.first && pinned.startCharOffset >= 0) {
+                    contentState.anchorChapterIndex = pinned.chapterIndex
+                    contentState.anchorCharOffset = pinned.startCharOffset
+                } else {
+                    contentState.anchorChapterIndex = anchor.first
+                    contentState.anchorCharOffset = anchor.second
+                }
+            }
+        }
+    }
+
+    // Clear the pinned reflow anchor the moment the user actively flips, curls, or scrolls to read onward.
+    LaunchedEffect(book.id, style.readingFlow, useCurlStage) {
+        snapshotFlow {
+            val userMoving = if (style.readingFlow.isPaged) {
+                (!useCurlStage && pagerState.isScrollInProgress) ||
+                    (useCurlStage && curlController.isCurling)
+            } else {
+                scrollListState.isScrollInProgress
+            }
+            userMoving && !reflowSnappingRef[0]
+        }.distinctUntilChanged().collect { userMoving ->
+            if (userMoving) {
+                pinnedReflowAnchorRef[0] = null
             }
         }
     }
@@ -1773,6 +1838,7 @@ internal fun rememberReaderPaginationPipeline(
     }
 
     fun goToPreviousPageOrChapter(tapYRatio: Float = 0.78f) {
+        pinnedReflowAnchorRef[0] = null
         if (useCurlStage) {
             curlController.animateTurn(forward = false, tapYRatio = tapYRatio)
             return
@@ -1829,6 +1895,7 @@ internal fun rememberReaderPaginationPipeline(
     }
 
     fun goToNextPageOrChapter(tapYRatio: Float = 0.78f) {
+        pinnedReflowAnchorRef[0] = null
         if (useCurlStage) {
             curlController.animateTurn(forward = true, tapYRatio = tapYRatio)
             return
@@ -1898,6 +1965,7 @@ internal fun rememberReaderPaginationPipeline(
         targetImageSrc: String? = null,
         recordOrigin: Boolean = true,
     ) {
+        pinnedReflowAnchorRef[0] = null
         if (recordOrigin) {
             recordJumpOriginIfNeeded()
         }
@@ -1978,6 +2046,9 @@ internal fun rememberReaderPaginationPipeline(
             .filterIsInstance<PageElement.ImageSlice>()
             .firstOrNull()
             ?.imageSrc
+        if (pinnedReflowAnchorRef[0] != null && pinnedReflowAnchorRef[0]!!.chapterIndex != displayChapterIndex) {
+            pinnedReflowAnchorRef[0] = null
+        }
         liveActivePageAnchorRef[0] = ReaderLivePageAnchor(
             chapterIndex = displayChapterIndex,
             pageIndexInChapter = currentPageIndex,

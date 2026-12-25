@@ -85,6 +85,19 @@ data class CloudSyncMergeResult(
     val recentHiddenBookIdsChanged: Boolean = false,
     val recentHiddenBeforeMillis: Long = 0L,
     val recentHiddenBeforeMillisChanged: Boolean = false,
+    val updatedCustomCoverBookIds: Set<String> = emptySet(),
+    val fonts: List<ImportedFont>? = null,
+    val fontsChanged: Boolean = false,
+    val deletedLocalFonts: List<ImportedFont> = emptyList(),
+    val remoteFontsToHydrate: List<CloudSyncedFontMeta> = emptyList(),
+    val deletedFontTombstones: Map<String, Long> = emptyMap(),
+    val deletedFontTombstonesChanged: Boolean = false,
+    val shouldApplyRemoteAppFont: Boolean = false,
+    val pendingRemoteAppFontCloudKey: String? = null,
+    val pendingRemoteAppFontName: String? = null,
+    val shouldApplyRemoteReaderFont: Boolean = false,
+    val pendingRemoteReaderFontCloudKey: String? = null,
+    val pendingRemoteReaderFontName: String? = null,
 )
 
 data class CloudBackfillResult(
@@ -479,6 +492,8 @@ class BookRepository(internal val context: Context) {
         deletedBookTombstones: Map<String, Long> = emptyMap(),
         recentRemovedTombstones: Map<String, Long> = emptyMap(),
         recentHiddenBeforeMillis: Long = 0L,
+        fonts: List<ImportedFont> = emptyList(),
+        deletedFontTombstones: Map<String, Long> = emptyMap(),
         ifMatchEtag: String? = null,
     ): String? {
         val payload = buildCloudSyncPayload(
@@ -500,6 +515,8 @@ class BookRepository(internal val context: Context) {
             deletedBookTombstones = deletedBookTombstones,
             recentRemovedTombstones = recentRemovedTombstones,
             recentHiddenBeforeMillis = recentHiddenBeforeMillis,
+            fonts = fonts,
+            deletedFontTombstones = deletedFontTombstones,
         )
         return uploadCloudSync(settings, payload, ifMatchEtag = ifMatchEtag)
     }
@@ -548,6 +565,8 @@ class BookRepository(internal val context: Context) {
         deletedBookTombstones: Map<String, Long> = emptyMap(),
         recentRemovedTombstones: Map<String, Long> = emptyMap(),
         recentHiddenBeforeMillis: Long = 0L,
+        fonts: List<ImportedFont> = emptyList(),
+        deletedFontTombstones: Map<String, Long> = emptyMap(),
     ): JSONObject = BookRepositoryPersistence.buildCloudSyncPayload(
         books = books,
         shelves = shelves,
@@ -568,6 +587,8 @@ class BookRepository(internal val context: Context) {
         deletedBookTombstones = deletedBookTombstones,
         recentRemovedTombstones = recentRemovedTombstones,
         recentHiddenBeforeMillis = recentHiddenBeforeMillis,
+        fonts = fonts,
+        deletedFontTombstones = deletedFontTombstones,
     )
 
     fun mergeCloudSyncPayload(
@@ -587,6 +608,8 @@ class BookRepository(internal val context: Context) {
         localRecentRemovedTombstones: Map<String, Long> = emptyMap(),
         localRecentHiddenBookIds: Set<String> = emptySet(),
         localRecentHiddenBeforeMillis: Long = 0L,
+        localFonts: List<ImportedFont> = emptyList(),
+        localDeletedFontTombstones: Map<String, Long> = emptyMap(),
     ): CloudSyncMergeResult = BookRepositoryPersistence.mergeCloudSyncPayload(
         payload = payload,
         localBooks = localBooks,
@@ -604,6 +627,8 @@ class BookRepository(internal val context: Context) {
         localRecentRemovedTombstones = localRecentRemovedTombstones,
         localRecentHiddenBookIds = localRecentHiddenBookIds,
         localRecentHiddenBeforeMillis = localRecentHiddenBeforeMillis,
+        localFonts = localFonts,
+        localDeletedFontTombstones = localDeletedFontTombstones,
     )
 
     fun loadDeletedBookTombstones(): Map<String, Long> =
@@ -623,6 +648,24 @@ class BookRepository(internal val context: Context) {
 
     fun clearDeletedBookTombstones(restoredBooks: List<BookEntry>) =
         BookRepositoryPersistence.clearDeletedBookTombstones(this, restoredBooks)
+
+    fun loadDeletedFontTombstones(): Map<String, Long> =
+        BookRepositoryPersistence.loadDeletedFontTombstones(this)
+
+    fun saveDeletedFontTombstones(tombstones: Map<String, Long>) =
+        BookRepositoryPersistence.saveDeletedFontTombstones(this, tombstones)
+
+    fun recordDeletedFontTombstones(
+        deletedFonts: List<ImportedFont>,
+        deletedAtMillis: Long = System.currentTimeMillis(),
+    ): Map<String, Long> = BookRepositoryPersistence.recordDeletedFontTombstones(
+        repo = this,
+        deletedFonts = deletedFonts,
+        deletedAtMillis = deletedAtMillis,
+    )
+
+    fun clearDeletedFontTombstones(restoredFonts: List<ImportedFont>) =
+        BookRepositoryPersistence.clearDeletedFontTombstones(this, restoredFonts)
 
     fun loadRecentRemovedTombstones(): Map<String, Long> =
         BookRepositoryPersistence.loadRecentRemovedTombstones(this)
@@ -742,6 +785,7 @@ class BookRepository(internal val context: Context) {
         const val SYNC_FILE_NAME = "squartor-sync-v1.json"
         internal const val PENDING_CLOUD_BOOKS_FILE_NAME = "pending_cloud_books_v2.json"
         internal const val DELETED_CLOUD_BOOKS_FILE_NAME = "deleted_cloud_books_v1.json"
+        internal const val DELETED_CLOUD_FONTS_FILE_NAME = "deleted_cloud_fonts_v1.json"
         internal const val RECENT_REMOVED_CLOUD_BOOKS_FILE_NAME = "recent_removed_cloud_books_v1.json"
 
         internal const val ANNOTATIONS_FILE_NAME = "annotations.json"

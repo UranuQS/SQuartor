@@ -1208,12 +1208,12 @@ fun ReaderScreen(
         }
         var flowCrossfadeActive by remember(book.id) { mutableStateOf(false) }
         val flowInitRef = remember(book.id) { booleanArrayOf(false) }
-        LaunchedEffect(style.readingFlow) {
+        LaunchedEffect(style.readingFlow, style.verticalWriting) {
             if (!flowInitRef[0]) {
                 flowInitRef[0] = true
             } else {
                 flowCrossfadeActive = true
-                delay(340L)
+                delay(380L)
                 flowCrossfadeActive = false
             }
         }

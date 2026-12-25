@@ -5,6 +5,7 @@ import android.view.HapticFeedbackConstants
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
@@ -35,6 +36,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -57,6 +59,8 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.layout
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalView
@@ -248,11 +252,35 @@ private fun TocSwipeableDeleteRowContainer(
     val deleteWidthPx = with(density) { deleteWidthDp.toPx() }
     val maxSwipePx = deleteWidthPx * 1.75f
     val swipeOffsetX = remember(itemKey) { Animatable(0f) }
+    val collapseFraction = remember(itemKey) { Animatable(1f) }
+    var rowWidthPx by remember(itemKey) { mutableFloatStateOf(0f) }
+    var isDismissing by remember(itemKey) { mutableStateOf(false) }
 
     val latestOnDelete by rememberUpdatedState(onDelete)
     val latestOnRevealChanged by rememberUpdatedState(onRevealChanged)
 
-    LaunchedEffect(isRevealed) {
+    fun triggerAnimatedDelete() {
+        if (isDismissing) return
+        isDismissing = true
+        latestOnRevealChanged(false)
+        scope.launch {
+            val exitTargetX = -(rowWidthPx.takeIf { it > deleteWidthPx } ?: (deleteWidthPx * 4.5f))
+            // Phase 1: Slide foreground card cleanly out to the left, clipped inside the rounded card bounds.
+            swipeOffsetX.animateTo(
+                targetValue = exitTargetX,
+                animationSpec = tween(durationMillis = 195, easing = FastOutSlowInEasing),
+            )
+            // Phase 2: Smoothly collapse height & fade out so sibling rows glide up without hard snap.
+            collapseFraction.animateTo(
+                targetValue = 0f,
+                animationSpec = tween(durationMillis = 165, easing = FastOutSlowInEasing),
+            )
+            latestOnDelete()
+        }
+    }
+
+    LaunchedEffect(isRevealed, isDismissing) {
+        if (isDismissing) return@LaunchedEffect
         val target = if (isRevealed) -deleteWidthPx else 0f
         if (abs(swipeOffsetX.value - target) > 0.5f) {
             swipeOffsetX.animateTo(
@@ -267,6 +295,19 @@ private fun TocSwipeableDeleteRowContainer(
     Box(
         modifier = Modifier
             .fillMaxWidth()
+            .onSizeChanged { rowWidthPx = it.width.toFloat() }
+            .layout { measurable, constraints ->
+                val placeable = measurable.measure(constraints)
+                val collapsedH = (placeable.height * collapseFraction.value).roundToInt().coerceAtLeast(0)
+                layout(placeable.width, collapsedH) {
+                    if (collapsedH > 0) {
+                        placeable.placeRelative(0, 0)
+                    }
+                }
+            }
+            .graphicsLayer {
+                alpha = collapseFraction.value.coerceIn(0f, 1f)
+            }
             .clip(rowShape),
     ) {
         val revealFraction = (-swipeOffsetX.value / deleteWidthPx).coerceIn(0f, 1.25f)
@@ -284,10 +325,10 @@ private fun TocSwipeableDeleteRowContainer(
                         .width(deleteWidthDp)
                         .fillMaxHeight()
                         .glassPressable(
-                            onClick = latestOnDelete,
+                            onClick = { triggerAnimatedDelete() },
                             shape = rowShape,
                             tier = GlassPressTier.CapsuleItem,
-                            enabled = isInteractive,
+                            enabled = isInteractive && !isDismissing,
                             haptic = null,
                             isDarkSurface = true,
                             contentDescription = deleteContentDescription,
@@ -326,13 +367,14 @@ private fun TocSwipeableDeleteRowContainer(
                 .offset { IntOffset(swipeOffsetX.value.roundToInt(), 0) }
                 .clip(rowShape)
                 .background(cardBg)
-                .pointerInput(itemKey, swipeEnabled) {
-                    if (!swipeEnabled) return@pointerInput
+                .pointerInput(itemKey, swipeEnabled, isDismissing) {
+                    if (!swipeEnabled || isDismissing) return@pointerInput
                     detectHorizontalDragGestures(
                         onDragEnd = {
+                            if (isDismissing) return@detectHorizontalDragGestures
                             val cur = swipeOffsetX.value
                             if (cur < -deleteWidthPx * 1.45f) {
-                                latestOnDelete()
+                                triggerAnimatedDelete()
                             } else if (cur < -deleteWidthPx * 0.45f) {
                                 latestOnRevealChanged(true)
                                 scope.launch {
@@ -352,6 +394,7 @@ private fun TocSwipeableDeleteRowContainer(
                             }
                         },
                         onDragCancel = {
+                            if (isDismissing) return@detectHorizontalDragGestures
                             latestOnRevealChanged(false)
                             scope.launch {
                                 swipeOffsetX.animateTo(
@@ -361,6 +404,7 @@ private fun TocSwipeableDeleteRowContainer(
                             }
                         },
                         onHorizontalDrag = { change, dragAmount ->
+                            if (isDismissing) return@detectHorizontalDragGestures
                             val next = (swipeOffsetX.value + dragAmount).coerceIn(-maxSwipePx, 0f)
                             if (next != swipeOffsetX.value) {
                                 change.consume()
@@ -375,7 +419,7 @@ private fun TocSwipeableDeleteRowContainer(
                     onClick = onSelect,
                     shape = rowShape,
                     tier = GlassPressTier.Row,
-                    enabled = pressEnabled,
+                    enabled = pressEnabled && !isDismissing,
                     haptic = HapticFeedbackType.TextHandleMove,
                     isDarkSurface = glass.dark,
                     onLongPressStart = onLongPressStart,

@@ -1038,6 +1038,8 @@ internal fun SQuartorRootApp(
 
     val cloudBookTransferProgressState = viewModel.cloudBookTransferProgress.collectAsState()
     val cloudBookBatchStatusState = viewModel.cloudBookBatchStatus.collectAsState()
+    val cloudStorageReportState = viewModel.cloudStorageReport.collectAsState()
+    val cloudStorageBusyState = viewModel.cloudStorageBusy.collectAsState()
     val cloudBookActions = remember(viewModel) {
         com.squartor.reader.ui.glass.CloudBookActions(
             isConfigured = { viewModel.cloudSyncSettings.value.configured },
@@ -1045,6 +1047,8 @@ internal fun SQuartorRootApp(
             onUploadAllPending = viewModel::uploadAllPendingCloudBookFiles,
             onDownloadBooks = viewModel::downloadCloudBooks,
             onEvictLocalCopies = viewModel::evictLocalBookCopies,
+            onInspectCloudStorage = viewModel::inspectCloudStorageUsage,
+            onCleanCloudOrphans = viewModel::cleanCloudStorageOrphans,
         )
     }
 
@@ -1079,6 +1083,8 @@ internal fun SQuartorRootApp(
         LocalHeroBookSlotAlpha provides heroState.heroSlotAlphaProvider,
         com.squartor.reader.ui.glass.LocalCloudBookTransferProgressState provides cloudBookTransferProgressState,
         com.squartor.reader.ui.glass.LocalCloudBookBatchStatusState provides cloudBookBatchStatusState,
+        com.squartor.reader.ui.glass.LocalCloudStorageReportState provides cloudStorageReportState,
+        com.squartor.reader.ui.glass.LocalCloudStorageBusyState provides cloudStorageBusyState,
         com.squartor.reader.ui.glass.LocalCloudBookActions provides cloudBookActions,
         LocalHeroAnnotationSlotAlpha provides heroState.heroAnnotationSlotAlphaProvider,
         LocalAnnotationHeroSpecRegistrar provides heroState.registerPendingAnnotationHeroSpec,

@@ -72,11 +72,14 @@ import com.squartor.reader.model.BookEntry
 import com.squartor.reader.model.CloudSyncProvider
 import com.squartor.reader.model.CloudSyncSettings
 import com.squartor.reader.model.S3ProviderPreset
+import com.squartor.reader.model.StorageStats
 import com.squartor.reader.ui.glass.GlassSceneBackdrop
 import com.squartor.reader.ui.glass.LiquidGlassActivityIndicator
 import com.squartor.reader.ui.glass.LiquidGlassSheet
 import com.squartor.reader.ui.glass.LocalCloudBookActions
 import com.squartor.reader.ui.glass.LocalCloudBookBatchStatusState
+import com.squartor.reader.ui.glass.LocalCloudStorageBusyState
+import com.squartor.reader.ui.glass.LocalCloudStorageReportState
 import com.squartor.reader.ui.glass.LocalVitroBackdrop
 import com.squartor.reader.ui.glass.ScrollEdgeTokens
 import com.squartor.reader.ui.glass.opticalCenteredButtonTextStyle
@@ -223,17 +226,35 @@ internal fun CloudSyncSubPage(
         palette = palette,
         onBack = onBack,
         overlays = {
+            val cloudActionsForSheet = LocalCloudBookActions.current
+            val storageReportForSheet = LocalCloudStorageReportState.current?.value
             val isUploadConfirm = pendingOverwriteAction == "upload"
+            val isCleanOrphansConfirm = pendingOverwriteAction == "clean_orphans"
+            val confirmTitle = when {
+                isCleanOrphansConfirm -> "确认清理云端冗余文件？"
+                isUploadConfirm -> "确认上传覆盖云端？"
+                else -> "确认下载覆盖本机？"
+            }
+            val confirmMessage = when {
+                isCleanOrphansConfirm -> {
+                    val count = storageReportForSheet?.orphanKeys?.size ?: 0
+                    val bytesLabel = StorageStats.formatBytes(storageReportForSheet?.orphanBytes ?: 0L)
+                    "将删除 $count 个未被书架与字体引用的云端文件，预计释放 $bytesLabel。"
+                }
+                isUploadConfirm -> "将使用当前设备的进度、统计、设置、字体、书源与 Cookie 覆盖云端备份。"
+                else -> "将使用云端备份覆盖当前设备的进度、统计、设置、字体、书源与 Cookie。"
+            }
+            val confirmDetailNote = if (isCleanOrphansConfirm) {
+                "不影响同步清单与在用书籍/字体；近 5 分钟上传文件自动跳过。"
+            } else {
+                "不含本地书籍文件与批注。"
+            }
             SettingsConfirmActionSheet(
                 visible = pendingOverwriteAction != null,
-                title = if (isUploadConfirm) "确认上传覆盖云端？" else "确认下载覆盖本机？",
-                message = if (isUploadConfirm) {
-                    "将使用当前设备的进度、统计、设置、书源与 Cookie 覆盖云端备份。"
-                } else {
-                    "将使用云端备份覆盖当前设备的进度、统计、设置、书源与 Cookie。"
-                },
-                detailNote = "不含本地书籍文件与批注。",
-                confirmText = "确认覆盖",
+                title = confirmTitle,
+                message = confirmMessage,
+                detailNote = confirmDetailNote,
+                confirmText = if (isCleanOrphansConfirm) "确认清理" else "确认覆盖",
                 destructive = true,
                 palette = palette,
                 backdrop = LocalSettingsModalBackdrop.current ?: LocalVitroBackdrop.current,
@@ -241,7 +262,11 @@ internal fun CloudSyncSubPage(
                 onConfirm = {
                     val action = pendingOverwriteAction
                     pendingOverwriteAction = null
-                    if (action == "upload") onSyncUpload() else onSyncDownload()
+                    when (action) {
+                        "upload" -> onSyncUpload()
+                        "clean_orphans" -> cloudActionsForSheet?.onCleanCloudOrphans?.invoke()
+                        else -> onSyncDownload()
+                    }
                 },
             )
         },
@@ -708,6 +733,159 @@ internal fun CloudSyncSubPage(
                             tint = palette.text.copy(alpha = 0.34f),
                             modifier = Modifier.size(SquartorIconSizes.Menu),
                         )
+                    }
+                }
+            }
+
+            val storageReport = LocalCloudStorageReportState.current?.value
+            val isStorageBusy = LocalCloudStorageBusyState.current?.value == true
+            val canInspectStorage = !isSyncing && !isTestingConnection && !isUploadingBooks && !isStorageBusy &&
+                cloudBookActions != null
+            SettingsTonalSection(
+                header = "云端存储空间",
+                palette = palette,
+            ) {
+                val inspectTitle = when {
+                    isStorageBusy -> "正在统计云端空间…"
+                    storageReport != null -> "刷新云端空间占用"
+                    else -> "统计云端空间占用"
+                }
+                val inspectSubtitle = when {
+                    storageReport == null -> null
+                    !storageReport.supportsListing -> "当前服务器不支持目录统计"
+                    else -> buildString {
+                        append("共 ${StorageStats.formatBytes(storageReport.totalBytes)}")
+                        append(" · 书籍 ${StorageStats.formatBytes(storageReport.booksBytes)}")
+                        append(" · 封面 ${StorageStats.formatBytes(storageReport.coversBytes)}")
+                        append(" · 字体 ${StorageStats.formatBytes(storageReport.fontsBytes)}")
+                    }
+                }
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .defaultMinSize(minHeight = SquartorDimensions.RowStandard)
+                        .settingsSolidRowPressFeedback(
+                            enabled = canInspectStorage,
+                            palette = palette,
+                            onClick = { cloudBookActions?.onInspectCloudStorage?.invoke() },
+                        )
+                        .padding(horizontal = SquartorSpacing.Md, vertical = 11.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(SquartorSpacing.Sm),
+                ) {
+                    Column(
+                        verticalArrangement = Arrangement.spacedBy(2.dp),
+                        modifier = Modifier.weight(1f),
+                    ) {
+                        Text(
+                            text = inspectTitle,
+                            color = if (canInspectStorage) crispBookSyncAccent else palette.muted,
+                            style = SquartorTypography.Body.copy(fontWeight = FontWeight.Medium),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        if (!inspectSubtitle.isNullOrBlank()) {
+                            Text(
+                                text = inspectSubtitle,
+                                color = palette.muted,
+                                style = SquartorTypography.Caption,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                    }
+                    if (isStorageBusy) {
+                        LiquidGlassActivityIndicator(
+                            color = crispBookSyncAccent,
+                            modifier = Modifier.size(SquartorIconSizes.Inline),
+                        )
+                    } else {
+                        Icon(
+                            imageVector = SquartorIcons.ChevronRight,
+                            contentDescription = null,
+                            tint = palette.text.copy(alpha = 0.34f),
+                            modifier = Modifier.size(SquartorIconSizes.Menu),
+                        )
+                    }
+                }
+                AnimatedVisibility(
+                    visible = storageReport != null && storageReport.supportsListing,
+                    enter = com.squartor.reader.ui.glass.squartorDirectoryExpandEnter(),
+                    exit = com.squartor.reader.ui.glass.squartorDirectoryExpandExit(),
+                ) {
+                    val report = storageReport
+                    if (report != null) {
+                        Column(modifier = Modifier.fillMaxWidth()) {
+                            SettingsRowDivider(palette)
+                            if (report.orphanKeys.isNotEmpty()) {
+                                val canClean = canInspectStorage
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .defaultMinSize(minHeight = SquartorDimensions.RowStandard)
+                                        .settingsSolidRowPressFeedback(
+                                            enabled = canClean,
+                                            palette = palette,
+                                            onClick = { pendingOverwriteAction = "clean_orphans" },
+                                        )
+                                        .padding(horizontal = SquartorSpacing.Md, vertical = 11.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(SquartorSpacing.Sm),
+                                ) {
+                                    Column(
+                                        verticalArrangement = Arrangement.spacedBy(2.dp),
+                                        modifier = Modifier.weight(1f),
+                                    ) {
+                                        Text(
+                                            text = "清理冗余云端文件",
+                                            color = if (canClean) {
+                                                SquartorSurfaces.danger(palette.isLight)
+                                            } else {
+                                                palette.muted
+                                            },
+                                            style = SquartorTypography.Body.copy(fontWeight = FontWeight.Medium),
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                        Text(
+                                            text = "${report.orphanKeys.size} 个未引用文件 · 可释放 ${StorageStats.formatBytes(report.orphanBytes)}",
+                                            color = palette.muted,
+                                            style = SquartorTypography.Caption,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                    }
+                                    Icon(
+                                        imageVector = SquartorIcons.ChevronRight,
+                                        contentDescription = null,
+                                        tint = palette.text.copy(alpha = 0.34f),
+                                        modifier = Modifier.size(SquartorIconSizes.Menu),
+                                    )
+                                }
+                            } else {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .defaultMinSize(minHeight = SquartorDimensions.RowStandard)
+                                        .padding(horizontal = SquartorSpacing.Md, vertical = 11.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(SquartorSpacing.Sm),
+                                ) {
+                                    Text(
+                                        text = "云端无冗余文件",
+                                        color = palette.muted,
+                                        style = SquartorTypography.Body,
+                                        modifier = Modifier.weight(1f),
+                                    )
+                                    Icon(
+                                        imageVector = SquartorIcons.CheckCircle,
+                                        contentDescription = null,
+                                        tint = SquartorSurfaces.success(palette.isLight),
+                                        modifier = Modifier.size(SquartorIconSizes.Menu),
+                                    )
+                                }
+                            }
+                        }
                     }
                 }
             }
