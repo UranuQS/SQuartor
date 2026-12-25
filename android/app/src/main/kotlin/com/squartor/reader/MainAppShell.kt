@@ -1604,10 +1604,12 @@ internal fun SQuartorRootApp(
                                 }
                             }
                         }
-                        // Strictly idle-only HardwareBitmap promotion for Tab 1's dual-band `bakedLayer`
-                        // when waterfall is Static/Off: severs Android 16 HWUI's per-frame `378x414 x2`
-                        // BlurEffect cascade while the Ink Pet breathes at idle (instantly re-bakes live
-                        // on Frame 0 of any touch/scroll/shelf change).
+                        // Strictly idle-only HardwareBitmap promotion for static-backdrop `rootPreBlur`
+                        // (Tab 1 Static/Off, Tab 0 Static/Off, and Tab 0 Online Browse which has no
+                        // waterfall): severs Android 16 HWUI's per-frame `378x414 x2` / `378x572 x2`
+                        // BlurEffect cascade during idle breathing AND across all 45 frames of Bottom
+                        // Dock retreat on Detail/Reader Open (instantly re-bakes live on Frame 0 of
+                        // any scroll/touch/content change).
                         val isIdleForTab1StaticRootPromoteState = remember(
                             heroState,
                             chromeState,
@@ -1620,13 +1622,28 @@ internal fun SQuartorRootApp(
                             derivedStateOf {
                                 val isDynamicWf = com.squartor.reader.ui.glass.RenderPerfLabState.waterfallMode ==
                                     com.squartor.reader.ui.glass.LabWaterfallMode.Dynamic
-                                !isDynamicWf &&
+                                val tabNow = settledDisplayTabState.intValue
+                                val flipHost = chromeState.homeSearchFlipHost
+                                val isSearchFaceNow = flipHost.isSearchFaceState.value
+                                val flipP = flipHost.flipProgressState.floatValue
+                                val flipSettled = if (isSearchFaceNow) {
+                                    flipP >= com.squartor.reader.ui.glass.DUAL_FACE_FLIP_REST_HIGH
+                                } else {
+                                    flipP <= com.squartor.reader.ui.glass.DUAL_FACE_FLIP_REST_LOW
+                                }
+                                val tabEligible = when (tabNow) {
+                                    1 -> !isDynamicWf && !shelfTransitionRunningState.value
+                                    0 -> flipSettled && (
+                                        (isSearchFaceNow && flipHost.isUnderlyingComicFeedScrolling?.invoke() != true) ||
+                                            (!isSearchFaceNow && !isDynamicWf && !chromeState.isRecentRowInteractingState.value)
+                                        )
+                                    else -> false
+                                }
+                                tabEligible &&
                                     !isThemeRevealingState.value &&
                                     !readerFullyOpaqueState.value &&
                                     !isTabPagerTransitioningState.value &&
-                                    settledDisplayTabState.intValue == 1 &&
                                     coldSplashPrebakeDoneState.value &&
-                                    !shelfTransitionRunningState.value &&
                                     !chromeState.showAddBookMenuState.value &&
                                     !chromeState.addPopoverPresentingState.value &&
                                     !chromeState.shelfSeriesSheetOpenState.value &&
@@ -1639,41 +1656,64 @@ internal fun SQuartorRootApp(
                         LaunchedEffect(
                             useSharedPreBlur,
                             rootPreBlur,
+                            waterfallPreBlur,
                             rootDensity,
                             rootLayoutDirection,
                         ) {
                             if (!useSharedPreBlur) return@LaunchedEffect
                             snapshotFlow {
-                                isIdleForTab1StaticRootPromoteState.value to rootPreBlur.bakedLayerBakeTickState.intValue
-                            }.collectLatest { (idle, _) ->
-                                if (!idle || !rootPreBlur.hasBaked || rootPreBlur.bakedLayerHardwarePromoted) {
-                                    return@collectLatest
-                                }
-                                kotlinx.coroutines.delay(260L)
-                                AppInteractionQuietGate.awaitQuiet(
-                                    extraReady = {
-                                        isIdleForTab1StaticRootPromoteState.value &&
-                                            rootPreBlur.hasBaked &&
-                                            !rootPreBlur.bakedLayerHardwarePromoted
-                                    },
+                                Triple(
+                                    isIdleForTab1StaticRootPromoteState.value,
+                                    rootPreBlur.bakedLayerBakeTickState.intValue,
+                                    waterfallPreBlur.bakedLayerBakeTickState.intValue,
                                 )
-                                if (!isIdleForTab1StaticRootPromoteState.value ||
-                                    !rootPreBlur.hasBaked ||
-                                    rootPreBlur.bakedLayerHardwarePromoted
-                                ) {
+                            }.collectLatest { (idle, _, _) ->
+                                if (!idle) return@collectLatest
+                                val needWfPromote = settledDisplayTabState.intValue == 0 &&
+                                    !chromeState.homeSearchFlipHost.isSearchFaceState.value &&
+                                    com.squartor.reader.ui.glass.RenderPerfLabState.waterfallMode !=
+                                        com.squartor.reader.ui.glass.LabWaterfallMode.Dynamic &&
+                                    waterfallPreBlur.hasBaked &&
+                                    !waterfallPreBlur.bakedLayerHardwarePromoted
+                                val needRootPromote = rootPreBlur.hasBaked && !rootPreBlur.bakedLayerHardwarePromoted
+                                if (!needWfPromote && !needRootPromote) {
                                     return@collectLatest
                                 }
-                                IdleGpuPromoteGate.withLockYieldingFrame(
-                                    stillIdle = {
-                                        isIdleForTab1StaticRootPromoteState.value &&
-                                            rootPreBlur.hasBaked &&
-                                            !rootPreBlur.bakedLayerHardwarePromoted
-                                    },
+                                kotlinx.coroutines.delay(240L)
+                                AppInteractionQuietGate.awaitQuiet(
+                                    extraReady = { isIdleForTab1StaticRootPromoteState.value },
+                                )
+                                if (!isIdleForTab1StaticRootPromoteState.value) return@collectLatest
+                                if (needWfPromote && waterfallPreBlur.hasBaked && !waterfallPreBlur.bakedLayerHardwarePromoted) {
+                                    IdleGpuPromoteGate.withLockYieldingFrame(
+                                        stillIdle = {
+                                            isIdleForTab1StaticRootPromoteState.value &&
+                                                waterfallPreBlur.hasBaked &&
+                                                !waterfallPreBlur.bakedLayerHardwarePromoted
+                                        },
+                                    ) {
+                                        waterfallPreBlur.promoteBakedLayerToHardwareBitmap(
+                                            density = rootDensity,
+                                            layoutDirection = rootLayoutDirection,
+                                        ) { captured -> captured.toPreUploadedHardwareOrSelf() }
+                                    }
+                                }
+                                if (isIdleForTab1StaticRootPromoteState.value &&
+                                    rootPreBlur.hasBaked &&
+                                    !rootPreBlur.bakedLayerHardwarePromoted
                                 ) {
-                                    rootPreBlur.promoteBakedLayerToHardwareBitmap(
-                                        density = rootDensity,
-                                        layoutDirection = rootLayoutDirection,
-                                    ) { captured -> captured.toPreUploadedHardwareOrSelf() }
+                                    IdleGpuPromoteGate.withLockYieldingFrame(
+                                        stillIdle = {
+                                            isIdleForTab1StaticRootPromoteState.value &&
+                                                rootPreBlur.hasBaked &&
+                                                !rootPreBlur.bakedLayerHardwarePromoted
+                                        },
+                                    ) {
+                                        rootPreBlur.promoteBakedLayerToHardwareBitmap(
+                                            density = rootDensity,
+                                            layoutDirection = rootLayoutDirection,
+                                        ) { captured -> captured.toPreUploadedHardwareOrSelf() }
+                                    }
                                 }
                             }
                         }

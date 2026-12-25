@@ -300,6 +300,8 @@ class HomeSearchFlipHost(
     internal var isUnderlyingComicFeedScrolling: (() -> Boolean)? = null
     /** Zero-recomposition visual signature of the active Online Browse feed (scroll/page/list identity) for idle L2/L3 blur pyramid invalidation. */
     internal var onlineBrowseVisualSigProvider: (() -> Int)? = null
+    /** Monotonic tick bumped whenever Online Browse feed content/page updates so idle Hero pyramid re-captures once loaded. */
+    internal val onlineBrowseVisualSigTickState = mutableIntStateOf(0)
     internal var activeTabIndexProvider: (() -> Int)? = null
     internal var isTabPagerTransitioningProvider: (() -> Boolean)? = null
 

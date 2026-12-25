@@ -86,19 +86,15 @@ object RenderPerfLabState {
     var waterfallMode by mutableStateOf(LabWaterfallMode.Dynamic)
         private set
 
-    /** 实验 1：动态瀑布流下，转场起飞直接复用完整 4 层闲时硬件金字塔（省去首帧整屏录屏与 L1 模糊） */
-    var heroFullIdlePyramidOnDynamicWaterfall by mutableStateOf(false)
-        private set
-
-    /** 实验 2：列表/海报墙滑动期间，双带预模糊间隔由 28ms 放宽至 52ms（降低高速滚动 GPU 尖峰） */
+    /** 实验 1：列表/海报墙滑动期间，双带预模糊间隔由 28ms 放宽至 52ms（降低高速滚动 GPU 尖峰） */
     var throttlePreBlurDuringScroll by mutableStateOf(false)
         private set
 
-    /** 实验 3：首页顶部流动瀑布流由 ~37fps 降至 ~24fps（降低待机 GPU 负载与功耗） */
+    /** 实验 2：首页顶部流动瀑布流由 ~37fps 降至 ~24fps（降低待机 GPU 负载与功耗） */
     var waterfallLowFps24 by mutableStateOf(false)
         private set
 
-    /** 实验 4：开阅读器飞行期间延后挂载 HUD 与预模糊层，Hero 落位后再初始化以削减首帧卡顿 */
+    /** 实验 3：开阅读器飞行期间延后挂载 HUD 与预模糊层，Hero 落位后再初始化以削减首帧卡顿 */
     var deferReaderHudInitUntilSettled by mutableStateOf(false)
         private set
 
@@ -113,7 +109,6 @@ object RenderPerfLabState {
         waterfallMode = LabWaterfallMode.entries.getOrElse(
             prefs.getInt(KEY_WATERFALL_MODE, LabWaterfallMode.Dynamic.ordinal),
         ) { LabWaterfallMode.Dynamic }
-        heroFullIdlePyramidOnDynamicWaterfall = prefs.getBoolean(KEY_HERO_FULL_IDLE_PYRAMID, false)
         throttlePreBlurDuringScroll = prefs.getBoolean(KEY_THROTTLE_PREBLUR_SCROLL, false)
         waterfallLowFps24 = prefs.getBoolean(KEY_WATERFALL_LOW_FPS_24, false)
         deferReaderHudInitUntilSettled = prefs.getBoolean(KEY_DEFER_READER_HUD_INIT, false)
@@ -132,27 +127,24 @@ object RenderPerfLabState {
             val wf = LabWaterfallMode.entries.getOrElse(
                 prefs.getInt(KEY_WATERFALL_MODE, LabWaterfallMode.Dynamic.ordinal),
             ) { LabWaterfallMode.Dynamic }
-            val heroFull = prefs.getBoolean(KEY_HERO_FULL_IDLE_PYRAMID, false)
             val throttleScroll = prefs.getBoolean(KEY_THROTTLE_PREBLUR_SCROLL, false)
             val lowFps = prefs.getBoolean(KEY_WATERFALL_LOW_FPS_24, false)
             val deferHud = prefs.getBoolean(KEY_DEFER_READER_HUD_INIT, false)
-            arrayOf<Any>(fps, res, wf, heroFull, throttleScroll, lowFps, deferHud)
+            arrayOf<Any>(fps, res, wf, throttleScroll, lowFps, deferHud)
         }
         if (initialized) return
         initialized = true
         showFpsHud = loaded[0] as Boolean
         preBlurResolution = loaded[1] as LabPreBlurResolution
         waterfallMode = loaded[2] as LabWaterfallMode
-        heroFullIdlePyramidOnDynamicWaterfall = loaded[3] as Boolean
-        throttlePreBlurDuringScroll = loaded[4] as Boolean
-        waterfallLowFps24 = loaded[5] as Boolean
-        deferReaderHudInitUntilSettled = loaded[6] as Boolean
+        throttlePreBlurDuringScroll = loaded[3] as Boolean
+        waterfallLowFps24 = loaded[4] as Boolean
+        deferReaderHudInitUntilSettled = loaded[5] as Boolean
     }
 
     private const val KEY_SHOW_FPS_HUD = "show_fps_hud"
     private const val KEY_PRE_BLUR_RESOLUTION = "pre_blur_resolution"
     private const val KEY_WATERFALL_MODE = "waterfall_mode"
-    private const val KEY_HERO_FULL_IDLE_PYRAMID = "hero_full_idle_pyramid_dynamic_wf"
     private const val KEY_THROTTLE_PREBLUR_SCROLL = "throttle_preblur_during_scroll"
     private const val KEY_WATERFALL_LOW_FPS_24 = "waterfall_low_fps_24"
     private const val KEY_DEFER_READER_HUD_INIT = "defer_reader_hud_init"
@@ -163,7 +155,6 @@ object RenderPerfLabState {
             .putBoolean(KEY_SHOW_FPS_HUD, showFpsHud)
             .putInt(KEY_PRE_BLUR_RESOLUTION, preBlurResolution.ordinal)
             .putInt(KEY_WATERFALL_MODE, waterfallMode.ordinal)
-            .putBoolean(KEY_HERO_FULL_IDLE_PYRAMID, heroFullIdlePyramidOnDynamicWaterfall)
             .putBoolean(KEY_THROTTLE_PREBLUR_SCROLL, throttlePreBlurDuringScroll)
             .putBoolean(KEY_WATERFALL_LOW_FPS_24, waterfallLowFps24)
             .putBoolean(KEY_DEFER_READER_HUD_INIT, deferReaderHudInitUntilSettled)
@@ -180,7 +171,6 @@ object RenderPerfLabState {
         listOf(
             KEY_PRE_BLUR_RESOLUTION,
             KEY_WATERFALL_MODE,
-            KEY_HERO_FULL_IDLE_PYRAMID,
             KEY_THROTTLE_PREBLUR_SCROLL,
             KEY_WATERFALL_LOW_FPS_24,
             KEY_DEFER_READER_HUD_INIT,
@@ -191,7 +181,6 @@ object RenderPerfLabState {
         return org.json.JSONObject().apply {
             put(KEY_PRE_BLUR_RESOLUTION, preBlurResolution.name)
             put(KEY_WATERFALL_MODE, waterfallMode.name)
-            put(KEY_HERO_FULL_IDLE_PYRAMID, heroFullIdlePyramidOnDynamicWaterfall)
             put(KEY_THROTTLE_PREBLUR_SCROLL, throttlePreBlurDuringScroll)
             put(KEY_WATERFALL_LOW_FPS_24, waterfallLowFps24)
             put(KEY_DEFER_READER_HUD_INIT, deferReaderHudInitUntilSettled)
@@ -244,15 +233,6 @@ object RenderPerfLabState {
             editor.putInt(KEY_WATERFALL_MODE, next.ordinal)
             recordTs(KEY_WATERFALL_MODE)
         }
-        if (obj.has(KEY_HERO_FULL_IDLE_PYRAMID) && !obj.isNull(KEY_HERO_FULL_IDLE_PYRAMID) && shouldTake(KEY_HERO_FULL_IDLE_PYRAMID)) {
-            val next = obj.optBoolean(KEY_HERO_FULL_IDLE_PYRAMID, heroFullIdlePyramidOnDynamicWaterfall)
-            if (next != heroFullIdlePyramidOnDynamicWaterfall) {
-                heroFullIdlePyramidOnDynamicWaterfall = next
-                changed = true
-            }
-            editor.putBoolean(KEY_HERO_FULL_IDLE_PYRAMID, next)
-            recordTs(KEY_HERO_FULL_IDLE_PYRAMID)
-        }
         if (obj.has(KEY_THROTTLE_PREBLUR_SCROLL) && !obj.isNull(KEY_THROTTLE_PREBLUR_SCROLL) && shouldTake(KEY_THROTTLE_PREBLUR_SCROLL)) {
             val next = obj.optBoolean(KEY_THROTTLE_PREBLUR_SCROLL, throttlePreBlurDuringScroll)
             if (next != throttlePreBlurDuringScroll) {
@@ -299,11 +279,6 @@ object RenderPerfLabState {
         save(context, setOf(KEY_WATERFALL_MODE))
     }
 
-    fun updateHeroFullIdlePyramidOnDynamicWaterfall(context: Context, enabled: Boolean) {
-        heroFullIdlePyramidOnDynamicWaterfall = enabled
-        save(context, setOf(KEY_HERO_FULL_IDLE_PYRAMID))
-    }
-
     fun updateThrottlePreBlurDuringScroll(context: Context, enabled: Boolean) {
         throttlePreBlurDuringScroll = enabled
         save(context, setOf(KEY_THROTTLE_PREBLUR_SCROLL))
@@ -320,14 +295,12 @@ object RenderPerfLabState {
     }
 
     fun applyAllExperimentalPerfTweaks(context: Context) {
-        heroFullIdlePyramidOnDynamicWaterfall = true
         throttlePreBlurDuringScroll = true
         waterfallLowFps24 = true
         deferReaderHudInitUntilSettled = true
         save(
             context,
             setOf(
-                KEY_HERO_FULL_IDLE_PYRAMID,
                 KEY_THROTTLE_PREBLUR_SCROLL,
                 KEY_WATERFALL_LOW_FPS_24,
                 KEY_DEFER_READER_HUD_INIT,
@@ -339,7 +312,6 @@ object RenderPerfLabState {
         showFpsHud = false
         preBlurResolution = LabPreBlurResolution.Third
         waterfallMode = LabWaterfallMode.Dynamic
-        heroFullIdlePyramidOnDynamicWaterfall = false
         throttlePreBlurDuringScroll = false
         waterfallLowFps24 = false
         deferReaderHudInitUntilSettled = false
@@ -348,7 +320,6 @@ object RenderPerfLabState {
             setOf(
                 KEY_PRE_BLUR_RESOLUTION,
                 KEY_WATERFALL_MODE,
-                KEY_HERO_FULL_IDLE_PYRAMID,
                 KEY_THROTTLE_PREBLUR_SCROLL,
                 KEY_WATERFALL_LOW_FPS_24,
                 KEY_DEFER_READER_HUD_INIT,

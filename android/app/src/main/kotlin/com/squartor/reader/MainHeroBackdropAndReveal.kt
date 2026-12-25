@@ -474,7 +474,7 @@ internal fun MainReaderPrewarmEffects(
             if (ambientHeroBook?.remoteComicMeta != null || ambientHeroBook?.remoteNovelMeta != null) {
                 add(ambientHeroBook)
             }
-            AppViewModel.sortRecentBooks(books).take(4).forEach { b ->
+            AppViewModel.sortRecentBooks(books).take(6).forEach { b ->
                 if ((b.remoteComicMeta != null || b.remoteNovelMeta != null) && none { it.id == b.id }) add(b)
             }
         }
@@ -504,7 +504,7 @@ internal fun MainReaderPrewarmEffects(
                 val floorEndYPx = with(rootDensity) { backdropMetrics.floorEndYDp.toPx() }
                 val filterMode = glassReadingStyle.activeWaterfallFilter(palette.isLight)
                 val transitionStyle = glassReadingStyle.activeWaterfallTransitionStyle(palette.isLight)
-                for (onlineBook in homeOnlineBlurTargets.take(3)) {
+                for (onlineBook in homeOnlineBlurTargets.take(5)) {
                     if (AppInteractionQuietGate.isInteractionBusy()) break
                     val comicMeta = onlineBook.remoteComicMeta
                     val novelMeta = onlineBook.remoteNovelMeta

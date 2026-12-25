@@ -65,6 +65,7 @@ import kotlin.math.abs
 import kotlin.math.min
 import kotlin.math.roundToInt
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 
 @Stable
@@ -618,13 +619,30 @@ internal fun OnlineComicDetailMainBody(
         resetKey = summaryKey,
     )
 
-    // Calm idle vertical breathing runs ONLY when resting at the top of the page; the moment the
-    // user touches, overscrolls, or scrolls up, the portrait nails itself rock-steady at the top.
-    val bannerFlowActiveState = remember(lazyListState, detailOverscroll, heroOpenSettledState, isClosing, isReaderOpen) {
+    // Calm idle vertical breathing runs ONLY when resting at the top of the page AFTER post-settle
+    // close-freeze & Hero pyramid HardwareBitmap promotion finishes (~700ms), so 37Hz live wave
+    // shader ticks never collide with idle `toImageBitmap()` promotions on the landing tail.
+    val bannerBreathingReadyState = remember(launch.launchId) { mutableStateOf(false) }
+    LaunchedEffect(launch.launchId, heroOpenSettledState) {
+        if (!heroOpenSettledState.value) {
+            snapshotFlow { heroOpenSettledState.value }.first { it }
+        }
+        delay(700L)
+        bannerBreathingReadyState.value = true
+    }
+    val bannerFlowActiveState = remember(
+        lazyListState,
+        detailOverscroll,
+        heroOpenSettledState,
+        bannerBreathingReadyState,
+        isClosing,
+        isReaderOpen,
+    ) {
         derivedStateOf {
             com.squartor.reader.ui.glass.RenderPerfLabState.waterfallMode ==
                 com.squartor.reader.ui.glass.LabWaterfallMode.Dynamic &&
                 heroOpenSettledState.value &&
+                bannerBreathingReadyState.value &&
                 !isClosing &&
                 !isReaderOpen &&
                 !lazyListState.isScrollInProgress &&
@@ -711,6 +729,9 @@ internal fun OnlineComicDetailMainBody(
             isLight = !theme.isDark,
             filterMode = activeWaterfallFilter,
             waveAnchorY = detailHeaderMetrics.waterfallBackdropHeightDp,
+            waveLayerHeightDp = waveCurtainHeightDp,
+            meltStartY = meltStartYDp,
+            floorEndY = floorEndYDp,
             backdropAlphaProvider = {
                 val visualScrollY = (scrollOffsetPxProvider() - detailOverscroll.clampedPullPx()).coerceAtLeast(0f)
                 val fadeStart = waveAnchorPx
@@ -825,11 +846,11 @@ internal fun OnlineComicDetailMainBody(
                     .graphicsLayer {
                         translationY = detailOverscroll.clampedPullPx()
                         // RenderEffect-free Detail foreground (Header + Tabs + Chapter Grid): isolate
-                        // into a single 1.0x hardware Offscreen layer strictly during Hero Open scaling
-                        // so Skia rasterizes all CJK glyphs & pills ONCE instead of thrashing the glyph
-                        // atlas across all 50 opening frames!
+                        // into a single 1.0x hardware Offscreen layer throughout the ENTIRE Hero Open
+                        // scaling window until `FULLY_EXPANDED_THRESHOLD` (`scale == 1.0f`) so Skia
+                        // rasterizes all CJK glyphs & pills ONCE instead of thrashing AtlasTextOp
+                        // during the `0.985..0.999` landing tail!
                         val useLazyOpenScaleLayer = isOpeningScaleCacheEligible &&
-                            !heroOpenSettledState.value &&
                             heroProgress.value < com.squartor.reader.HeroMotionSpec.FULLY_EXPANDED_THRESHOLD &&
                             !lazyListState.isScrollInProgress
                         compositingStrategy = if (useLazyOpenScaleLayer) {

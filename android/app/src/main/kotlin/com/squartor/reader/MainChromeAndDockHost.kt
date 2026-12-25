@@ -437,15 +437,7 @@ internal fun rememberMainWaterfallFlowAndTabTransitionDriver(
                             com.squartor.reader.ui.glass.LabWaterfallMode.Dynamic
                     val curPreBlurVer = waterfallSlideCache.preBlurBakeVersion
                     val tab0FaceMismatched = tab0Cache.recordedComicFace != isSearchFaceNow || tab0MidFlip
-                    val canReuseWarmTab0Bitmap = tab0Cache.bitmap != null &&
-                        !tab0FaceMismatched &&
-                        shouldReuseTab0HardwareBitmapForSlide(
-                            isSearchFace = isSearchFaceNow,
-                            isDynamicWaterfall = isDynamicWaterfall,
-                            curFlowSec = curFlow,
-                            bitmapFlowSec = tab0Cache.bitmapFlowSec,
-                        )
-                    val tab0FlowDrifted = !canReuseWarmTab0Bitmap && !isSearchFaceNow && isDynamicWaterfall && (
+                    val tab0FlowDrifted = !isSearchFaceNow && isDynamicWaterfall && (
                         tab0Cache.recordedFlowSec.isNaN() ||
                             (curPreBlurVer > 0L && tab0Cache.recordedWaterfallBakeVersion != curPreBlurVer) ||
                             (curPreBlurVer <= 0L && abs(tab0Cache.recordedFlowSec - curFlow) > 0.02f) ||

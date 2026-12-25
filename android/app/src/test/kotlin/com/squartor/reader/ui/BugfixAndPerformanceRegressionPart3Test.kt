@@ -7250,14 +7250,19 @@ class BugfixAndPerformanceRegressionPart3Test {
         assertFalse("Obsolete tapLiftsDockDroplet must be removed", perfLabSrc.contains("tapLiftsDockDroplet"))
         assertFalse("Stale 185Hz copy must be removed from RenderPerfLabSubPage", labPageSrc.contains("185Hz"))
 
-        // 2. All 4 new live experimental switches wired cleanly into runtime hot paths
+        // 2. Remaining 3 live experimental switches wired cleanly into runtime hot paths, while
+        //    the waterfall-jumping `heroFullIdlePyramidOnDynamicWaterfall` toggle is removed.
+        assertFalse(
+            "Dynamic-waterfall jumping idle-pyramid toggle must stay removed",
+            perfLabSrc.contains("heroFullIdlePyramidOnDynamicWaterfall") ||
+                labPageSrc.contains("转场复用完整闲时金字塔") ||
+                heroTransSrc.contains("heroFullIdlePyramidOnDynamicWaterfall"),
+        )
         assertTrue(
-            "All 4 experimental switches must be present in RenderPerfLabSubPage and wired into rendering hot paths",
-            labPageSrc.contains("转场复用完整闲时金字塔") &&
-                labPageSrc.contains("滚动期预模糊降频") &&
+            "All 3 experimental switches must be present in RenderPerfLabSubPage and wired into rendering hot paths",
+            labPageSrc.contains("滚动期预模糊降频") &&
                 labPageSrc.contains("动态瀑布流 24fps 节流") &&
                 labPageSrc.contains("阅读器 HUD 落位后初始化") &&
-                heroTransSrc.contains("!com.squartor.reader.ui.glass.RenderPerfLabState.heroFullIdlePyramidOnDynamicWaterfall") &&
                 shellSrc.contains("com.squartor.reader.ui.glass.RenderPerfLabState.throttlePreBlurDuringScroll") &&
                 chromeHostSrc.contains("com.squartor.reader.ui.glass.RenderPerfLabState.waterfallLowFps24") &&
                 readerSrc.contains("com.squartor.reader.ui.glass.RenderPerfLabState.deferReaderHudInitUntilSettled") &&
@@ -7324,46 +7329,17 @@ class BugfixAndPerformanceRegressionPart3Test {
             ),
         )
 
-        // 2. Tab 0 warm HardwareBitmap slide reuse window
-        assertTrue(
-            com.squartor.reader.shouldReuseTab0HardwareBitmapForSlide(
-                isSearchFace = false,
-                isDynamicWaterfall = false,
-                curFlowSec = 100f,
-                bitmapFlowSec = Float.NaN,
-            ),
-        )
-        assertTrue(
-            com.squartor.reader.shouldReuseTab0HardwareBitmapForSlide(
-                isSearchFace = true,
-                isDynamicWaterfall = true,
-                curFlowSec = 100f,
-                bitmapFlowSec = 0f,
-            ),
-        )
-        assertTrue(
-            com.squartor.reader.shouldReuseTab0HardwareBitmapForSlide(
-                isSearchFace = false,
-                isDynamicWaterfall = true,
-                curFlowSec = 12.5f,
-                bitmapFlowSec = 9.0f,
-            ),
-        )
+        // 2. Strict 0.00px dynamic waterfall lockstep on Tab 0 (no 4s drift reuse tolerance)
+        val tabsHostSrc = java.io.File("src/main/kotlin/com/squartor/reader/MainTabsHost.kt").readText()
+        val chromeHostSrc = java.io.File("src/main/kotlin/com/squartor/reader/MainChromeAndDockHost.kt").readText()
         assertFalse(
-            com.squartor.reader.shouldReuseTab0HardwareBitmapForSlide(
-                isSearchFace = false,
-                isDynamicWaterfall = true,
-                curFlowSec = 20.0f,
-                bitmapFlowSec = 9.0f,
-            ),
+            "Tab 0 dynamic waterfall must not reuse stale drifted HardwareBitmaps",
+            tabsHostSrc.contains("TAB0_DYNAMIC_BITMAP_MAX_DRIFT_SEC") ||
+                chromeHostSrc.contains("shouldReuseTab0HardwareBitmapForSlide"),
         )
-        assertFalse(
-            com.squartor.reader.shouldReuseTab0HardwareBitmapForSlide(
-                isSearchFace = false,
-                isDynamicWaterfall = true,
-                curFlowSec = 5.0f,
-                bitmapFlowSec = Float.NaN,
-            ),
+        assertTrue(
+            "Switching waterfallMode must invalidate Tab 0/1 layer caches cleanly",
+            tabsHostSrc.contains("LaunchedEffect(waterfallModeForCache)"),
         )
 
         // 3. InkPet quiet-idle cadence locks 1:1 to Shelf waterfall in Dynamic mode and slows in Static/Off
@@ -7403,7 +7379,6 @@ class BugfixAndPerformanceRegressionPart3Test {
         // 4. Source contract: MainTabsHost keys off-screen Tab 1/0 HardwareBitmap promoter on readyForInitialPrewarm
         //    and ShelfAdaptiveHeader honors waterfallLowFps24.
         val root = java.io.File("src/main/kotlin/com/squartor/reader")
-        val tabsHostSrc = java.io.File(root, "MainTabsHost.kt").readText()
         val shelfHeaderSrc = java.io.File(root, "ui/screens/ShelfAdaptiveHeader.kt").readText()
         assertTrue(
             "MainTabsHost off-screen promoter must key on readyForInitialPrewarm to avoid permanent false closure",
@@ -7412,6 +7387,71 @@ class BugfixAndPerformanceRegressionPart3Test {
         assertTrue(
             "ShelfAdaptiveHeader must honor RenderPerfLabState.waterfallLowFps24",
             shelfHeaderSrc.contains("RenderPerfLabState.waterfallLowFps24"),
+        )
+    }
+
+    @Test
+    fun wave58_detailWaveGpuPrebakeScaleLayerShelfPauseAndOnlinePyramidWake() {
+        val root = java.io.File("src/main/kotlin/com/squartor/reader")
+        val bakerSrc = java.io.File(root, "ui/glass/HardwareBitmapGpuBaker.kt").readText()
+        val waveSrc = java.io.File(root, "ui/glass/WaterfallCoverBackdropEffect.kt").readText()
+        val detailBodySrc = java.io.File(root, "ui/screens/OnlineComicDetailBodyAndOverlays.kt").readText()
+        val shelfSrc = java.io.File(root, "ui/screens/ShelfScreen.kt").readText()
+        val flipHostSrc = java.io.File(root, "ui/screens/HomeSearchFlipHost.kt").readText()
+        val heroTransSrc = java.io.File(root, "MainReaderHeroTransitions.kt").readText()
+        val modalsSrc = java.io.File(root, "MainModalsAndHelpers.kt").readText()
+
+        // 1. Pre-baked resting wave curtain HardwareBitmap fast-path (bit-exact shared uniform helper)
+        val lightParams = com.squartor.reader.ui.glass.computeDetailWaveCurtainShaderParams(
+            w = 1080f,
+            h = 1498f,
+            density = 2.75f,
+            anchorPxRaw = 1020f,
+            meltStartYPxRaw = 1120f,
+            floorEndYPxRaw = 1420f,
+            seedColor = androidx.compose.ui.graphics.Color(0xFF8B5CF6),
+            canvasBg = androidx.compose.ui.graphics.Color.White,
+            isLight = true,
+            blurLevelRaw = 0.5f,
+            distortionLevelRaw = 0.5f,
+            transitionStyle = com.squartor.reader.model.LightWaterfallTransitionStyle.auroraWave,
+        )
+        assertEquals(1080, lightParams.waveKey.width)
+        assertEquals(1498, lightParams.waveKey.height)
+        assertEquals(1f, lightParams.auroraF, 0.001f)
+        assertTrue(
+            "HardwareBitmapGpuBaker & WaterfallCoverBackdropEffect must share wave pre-bake pipeline",
+            bakerSrc.contains("SquartorDetailWaveBake") &&
+                bakerSrc.contains("applyDetailWaveCurtainUniforms") &&
+                waveSrc.contains("val prebakedWave = if (scrollOffsetPx <= 0.25f && abs(tSec) <= 0.002f)"),
+        )
+
+        // 2. LazyColumn stays Offscreen until FULLY_EXPANDED_THRESHOLD (no premature 0.985f AtlasTextOp storm)
+        val scaleBlock = detailBodySrc.substringAfter("val useLazyOpenScaleLayer =").substringBefore("compositingStrategy =")
+        assertFalse(
+            "useLazyOpenScaleLayer must not turn off early at heroOpenSettledState (0.985f)",
+            scaleBlock.contains("!heroOpenSettledState.value"),
+        )
+        assertTrue(
+            "Detail idle breathing must wait past post-settle HardwareBitmap promotion window",
+            detailBodySrc.contains("bannerBreathingReadyState"),
+        )
+
+        // 3. Shelf waterfall pauses immediately behind Detail overlay, OnlineBrowse wakes idleHeroPyramid,
+        //    and Bottom Dock skips draw as soon as retreat alpha reaches 0f
+        assertTrue(
+            "Shelf ambient waterfall & GPU baker must pause while Detail overlay is active",
+            shelfSrc.contains("val detailOverlayActive = shelfFlipHostForAmbient != null"),
+        )
+        assertTrue(
+            "HomeSearchFlipHost & MainReaderHeroTransitions must wake idleHeroPyramid when OnlineBrowse loads",
+            flipHostSrc.contains("onlineBrowseVisualSigTickState") &&
+                heroTransSrc.contains("onlineBrowseVisualSigTickState.intValue") &&
+                heroTransSrc.contains("activeDetailHeroProgressProvider?.invoke()"),
+        )
+        assertTrue(
+            "Bottom Dock must skip drawing once retreat alpha <= 0.002f",
+            modalsSrc.contains("computeUnifiedBottomDockRetreatAlpha(slideT) > 0.002f"),
         )
     }
 }

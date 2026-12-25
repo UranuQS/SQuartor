@@ -1053,14 +1053,14 @@ class WebDavCloudSyncV2Test {
         val remote = JSONObject().apply {
             put("show_fps_hud", true) // device-local diagnostic UI: must be ignored on cloud import!
             put("waterfall_mode", com.squartor.reader.ui.glass.LabWaterfallMode.Off.name)
-            put("hero_full_idle_pyramid_dynamic_wf", true)
+            put("waterfall_low_fps_24", true)
             put("throttle_preblur_during_scroll", true)
             put(
                 "fieldTimestamps",
                 JSONObject().apply {
                     put("show_fps_hud", System.currentTimeMillis() + 50_000L)
                     put("waterfall_mode", 1_000L) // older than local
-                    put("hero_full_idle_pyramid_dynamic_wf", System.currentTimeMillis() + 50_000L)
+                    put("waterfall_low_fps_24", System.currentTimeMillis() + 50_000L)
                     put("throttle_preblur_during_scroll", System.currentTimeMillis() + 50_000L)
                 },
             )
@@ -1072,7 +1072,7 @@ class WebDavCloudSyncV2Test {
         )
         assertTrue(changed)
         assertFalse("Device-local FPS HUD must NOT be turned on via cloud sync", com.squartor.reader.ui.glass.RenderPerfLabState.showFpsHud)
-        assertTrue(com.squartor.reader.ui.glass.RenderPerfLabState.heroFullIdlePyramidOnDynamicWaterfall)
+        assertTrue(com.squartor.reader.ui.glass.RenderPerfLabState.waterfallLowFps24)
         assertTrue(com.squartor.reader.ui.glass.RenderPerfLabState.throttlePreBlurDuringScroll)
         // Older remote waterfall_mode must not overwrite newer local value
         assertEquals(

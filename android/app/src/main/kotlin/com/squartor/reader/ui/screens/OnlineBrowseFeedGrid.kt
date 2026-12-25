@@ -655,6 +655,9 @@ internal fun OnlineBrowseFeedGridView(
                 h
             }
         }
+        LaunchedEffect(onlineFlipHost, feedTabId, feedCount, feedFirstComicId) {
+            onlineFlipHost?.onlineBrowseVisualSigTickState?.let { it.intValue += 1 }
+        }
     }
     val hasDockAlignSpacerInGrid = columnsCount == 3 &&
         activeComics.size > 9 &&

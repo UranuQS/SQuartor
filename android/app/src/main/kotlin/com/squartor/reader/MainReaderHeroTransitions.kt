@@ -268,6 +268,8 @@ internal fun MainHeroUnifiedBlurFreezeContainer(
                 flipP <= com.squartor.reader.ui.glass.DUAL_FACE_FLIP_REST_LOW
             }
             val curOnlineSig = if (curIsSearchFace) {
+                @Suppress("UNUSED_VARIABLE")
+                val wakeTick = chromeState.homeSearchFlipHost.onlineBrowseVisualSigTickState.intValue
                 chromeState.homeSearchFlipHost.onlineBrowseVisualSigProvider?.invoke() ?: 0
             } else {
                 0
@@ -276,8 +278,7 @@ internal fun MainHeroUnifiedBlurFreezeContainer(
                 chromeState.homeSearchFlipHost.isUnderlyingComicFeedScrolling?.invoke() == true
             val isDynamicWaterfall =
                 com.squartor.reader.ui.glass.RenderPerfLabState.waterfallMode ==
-                    com.squartor.reader.ui.glass.LabWaterfallMode.Dynamic &&
-                    !com.squartor.reader.ui.glass.RenderPerfLabState.heroFullIdlePyramidOnDynamicWaterfall
+                    com.squartor.reader.ui.glass.LabWaterfallMode.Dynamic
             val curL23Only = !curIsSearchFace && isDynamicWaterfall && (curTab == 0 || curTab == 1)
             val blocked = isThemeRevealing ||
                 curTab == 2 ||
@@ -318,8 +319,7 @@ internal fun MainHeroUnifiedBlurFreezeContainer(
             }
             val isDynamicNow =
                 com.squartor.reader.ui.glass.RenderPerfLabState.waterfallMode ==
-                    com.squartor.reader.ui.glass.LabWaterfallMode.Dynamic &&
-                    !com.squartor.reader.ui.glass.RenderPerfLabState.heroFullIdlePyramidOnDynamicWaterfall
+                    com.squartor.reader.ui.glass.LabWaterfallMode.Dynamic
             val curL23Only = !curIsSearchFace && isDynamicNow && (curTab == 0 || curTab == 1)
             if (idleHeroPyramid.valid && (
                     idleHeroPyramid.tab != curTab ||
@@ -351,8 +351,7 @@ internal fun MainHeroUnifiedBlurFreezeContainer(
                     0
                 }
                 val dyn = com.squartor.reader.ui.glass.RenderPerfLabState.waterfallMode ==
-                    com.squartor.reader.ui.glass.LabWaterfallMode.Dynamic &&
-                    !com.squartor.reader.ui.glass.RenderPerfLabState.heroFullIdlePyramidOnDynamicWaterfall
+                    com.squartor.reader.ui.glass.LabWaterfallMode.Dynamic
                 val l23 = !sf && dyn && (settledDisplayTabState.intValue == 0 || settledDisplayTabState.intValue == 1)
                 return !AppInteractionQuietGate.isInteractionBusy() &&
                     (coldSplashPrebakeDoneState?.value != false) &&
@@ -811,7 +810,9 @@ internal fun MainHeroUnifiedBlurFreezeContainer(
                 val hasOpenDetail = chromeState.homeSearchFlipHost.detailPageOverlayContentState.value != null ||
                     chromeState.homeSearchFlipHost.standaloneDetailLaunchState.value != null
                 val primaryDetailDepth = if (hasOpenDetail) {
-                    chromeState.homeSearchFlipHost.detailHeroBackdropDepthState.floatValue.coerceIn(0f, 1f)
+                    (chromeState.homeSearchFlipHost.activeDetailHeroProgressProvider?.invoke()
+                        ?: chromeState.homeSearchFlipHost.detailHeroBackdropDepthState.floatValue)
+                        .coerceIn(0f, 1f)
                 } else {
                     0f
                 }
@@ -992,8 +993,7 @@ internal fun MainHeroUnifiedBlurFreezeContainer(
                             val curVisualTick = stageVisualInteractionTickState?.value ?: 0
                             val isDynamicWaterfall =
                                 com.squartor.reader.ui.glass.RenderPerfLabState.waterfallMode ==
-                                    com.squartor.reader.ui.glass.LabWaterfallMode.Dynamic &&
-                                    !com.squartor.reader.ui.glass.RenderPerfLabState.heroFullIdlePyramidOnDynamicWaterfall
+                                    com.squartor.reader.ui.glass.LabWaterfallMode.Dynamic
                             val curFlowSec = when (curTab) {
                                 0 -> sharedFlowSecondsState?.floatValue ?: Float.NaN
                                 1 -> chromeState.sharedTopChromeHost.tab1WaterfallFlowSecProvider?.invoke()

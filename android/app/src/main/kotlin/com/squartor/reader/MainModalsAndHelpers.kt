@@ -916,10 +916,11 @@ internal fun BoxScope.MainSubpagesAndDockLayer(
                         alpha = computeUnifiedBottomDockRetreatAlpha(slideT)
                     }
                     .drawWithContent {
-                        // Once fully offscreen (alpha == 0f), skip drawing dockLayer so HWUI does
-                        // not keep pulling rootPreBlur -> rootBackdrop -> all Home RenderEffect
-                        // layers into `flush layers` while Detail/Reader is settled or opening!
-                        if (unifiedDockRetreatAnim.value < 0.995f) {
+                        // Once fully transparent (alpha == 0f at slideT >= 0.98f), skip drawing
+                        // dockLayer immediately so HWUI stops pulling rootPreBlur -> rootBackdrop
+                        // into `flush layers` across the spring's invisible 0.98..0.995 tail!
+                        val slideT = unifiedDockRetreatAnim.value.coerceIn(0f, 1f)
+                        if (computeUnifiedBottomDockRetreatAlpha(slideT) > 0.002f) {
                             drawContent()
                         }
                     },

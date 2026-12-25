@@ -541,9 +541,201 @@ private class DetailWaterfallGradientMapEffectCache {
     var densityKey: Int = -1
 }
 
-private fun computeWaveLightDirection(angleDegrees: Float): Pair<Float, Float> {
+internal fun computeWaveLightDirection(angleDegrees: Float): Pair<Float, Float> {
     val rad = Math.toRadians(angleDegrees.toDouble())
     return cos(rad).toFloat() to sin(rad).toFloat()
+}
+
+internal data class DetailWaterfallWaveKey(
+    val width: Int,
+    val height: Int,
+    val anchorPx: Int,
+    val meltStartYPx: Int,
+    val floorEndYPx: Int,
+    val blurKey: Int,
+    val distortionKey: Int,
+    val transitionOrd: Int,
+    val isLight: Boolean,
+    val seedArgb: Int,
+    val floorArgb: Int,
+    val densityKey: Int,
+)
+
+internal data class DetailWaveCurtainShaderParams(
+    val w: Float,
+    val h: Float,
+    val density: Float,
+    val baseCrestY: Float,
+    val archLiftPx: Float,
+    val driftAmpPx: Float,
+    val minClampY: Float,
+    val maxClampY: Float,
+    val resolvedMeltStartY: Float,
+    val resolvedFloorEndY: Float,
+    val bevelPx: Float,
+    val depthPx: Float,
+    val lx: Float,
+    val ly: Float,
+    val bright: Float,
+    val highlight: Float,
+    val tintColor: Color,
+    val bridgeColor: Color,
+    val auroraWarm: Color,
+    val canvasBg: Color,
+    val effectiveSaturation: Float,
+    val darkF: Float,
+    val dimF: Float,
+    val auroraF: Float,
+    val waveKey: DetailWaterfallWaveKey,
+)
+
+internal fun computeDetailWaveCurtainShaderParams(
+    w: Float,
+    h: Float,
+    density: Float,
+    anchorPxRaw: Float,
+    meltStartYPxRaw: Float?,
+    floorEndYPxRaw: Float?,
+    seedColor: Color,
+    canvasBg: Color,
+    isLight: Boolean,
+    blurLevelRaw: Float,
+    distortionLevelRaw: Float,
+    transitionStyle: LightWaterfallTransitionStyle,
+    lightAngleDegrees: Float = io.github.itshedimisawi.vitro.Glass.Regular.lightAngle,
+    glassSaturation: Float = if (isLight) 1.22f else 1.12f,
+    glassDimming: Float = 0f,
+): DetailWaveCurtainShaderParams {
+    val blurLevel = blurLevelRaw.coerceIn(0f, 1f)
+    val distortionLevel = distortionLevelRaw.coerceIn(0f, 1f)
+    val useAuroraCurtain = transitionStyle == LightWaterfallTransitionStyle.auroraWave
+    val wash = computeWaterfallColorWashPalette(seedColor, isLight)
+    val auroraWarm = if (isLight) {
+        lerpColor(Color.White, wash.auroraOrb2, 0.36f)
+    } else {
+        lerpColor(canvasBg, wash.auroraOrb2, 0.72f)
+    }
+    val anchorPx = anchorPxRaw.coerceIn(1f, h)
+    val baseCrestY = anchorPx - 16f * density
+    val archLiftPx = (28f * density).coerceAtMost(anchorPx * 0.13f)
+    val driftAmpPx = (4.2f * density).coerceAtMost(anchorPx * 0.022f)
+    val minClampY = (anchorPx - 52f * density).coerceAtLeast(h * 0.16f)
+    val maxClampY = (anchorPx - 6f * density).coerceAtLeast(minClampY + 1f)
+    val waveBottomMarginPx = if (useAuroraCurtain) 16f * density else 2f * density
+    val maxSafeFloorY = (h - waveBottomMarginPx).coerceAtLeast(maxClampY + 24f * density)
+    val resolvedFloorEndY = (floorEndYPxRaw?.takeIf { it.isFinite() && it > 0f } ?: maxSafeFloorY)
+        .coerceIn(maxClampY + 24f * density, maxSafeFloorY)
+    val resolvedMeltStartY = (meltStartYPxRaw?.takeIf { it.isFinite() && it > 0f } ?: (resolvedFloorEndY - 124f * density))
+        .coerceIn(
+            maxClampY + 8f * density,
+            (resolvedFloorEndY - 36f * density).coerceAtLeast(maxClampY + 8f * density),
+        )
+    val distortionScale = 0.55f + 0.45f * distortionLevel
+    val bevelPx = (14f * density * distortionScale).coerceAtLeast(4f)
+    val depthPx = (28f * density * distortionScale).coerceAtLeast(0f)
+    val (lx, ly) = computeWaveLightDirection(lightAngleDegrees)
+    val bright = if (isLight) {
+        (0.08f + blurLevel * 0.24f).coerceIn(0.06f, 0.32f)
+    } else {
+        (0.38f + blurLevel * 0.14f).coerceIn(0.36f, 0.52f)
+    }
+    val highlight = if (isLight) 1.12f else 1.08f
+    val easeBlur = 0.35f * blurLevel + 0.65f * blurLevel * blurLevel
+    val readingNowWaveTint = lerpColor(wash.backdropMid, wash.glassTintBase, 0.42f)
+    val tintColor = if (isLight) {
+        readingNowWaveTint.copy(alpha = (0.28f + easeBlur * 0.14f).coerceIn(0.26f, 0.42f))
+    } else {
+        Color(0xFF1E1E28).copy(alpha = (0.34f + blurLevel * 0.14f).coerceIn(0.32f, 0.48f))
+    }
+    val bridgeColor = if (isLight) {
+        wash.dissolveBridge
+    } else {
+        lerpColor(canvasBg, wash.dissolveBridge, 0.55f)
+    }
+    val effectiveSaturation = if (isLight) 1.22f else glassSaturation
+    val darkF = if (isLight) 0f else 1f
+    val dimF = glassDimming.coerceIn(0f, 1f)
+    val auroraF = if (useAuroraCurtain) 1f else 0f
+    val key = DetailWaterfallWaveKey(
+        width = w.roundToInt().coerceAtLeast(1),
+        height = h.roundToInt().coerceAtLeast(1),
+        anchorPx = anchorPx.roundToInt().coerceAtLeast(1),
+        meltStartYPx = resolvedMeltStartY.roundToInt(),
+        floorEndYPx = resolvedFloorEndY.roundToInt(),
+        blurKey = (blurLevel * 100f).roundToInt(),
+        distortionKey = (distortionLevel * 100f).roundToInt(),
+        transitionOrd = transitionStyle.ordinal,
+        isLight = isLight,
+        seedArgb = seedColor.toArgb(),
+        floorArgb = canvasBg.toArgb(),
+        densityKey = (density * 100f).roundToInt(),
+    )
+    return DetailWaveCurtainShaderParams(
+        w = w,
+        h = h,
+        density = density,
+        baseCrestY = baseCrestY,
+        archLiftPx = archLiftPx,
+        driftAmpPx = driftAmpPx,
+        minClampY = minClampY,
+        maxClampY = maxClampY,
+        resolvedMeltStartY = resolvedMeltStartY,
+        resolvedFloorEndY = resolvedFloorEndY,
+        bevelPx = bevelPx,
+        depthPx = depthPx,
+        lx = lx,
+        ly = ly,
+        bright = bright,
+        highlight = highlight,
+        tintColor = tintColor,
+        bridgeColor = bridgeColor,
+        auroraWarm = auroraWarm,
+        canvasBg = canvasBg,
+        effectiveSaturation = effectiveSaturation,
+        darkF = darkF,
+        dimF = dimF,
+        auroraF = auroraF,
+        waveKey = key,
+    )
+}
+
+@androidx.annotation.RequiresApi(Build.VERSION_CODES.TIRAMISU)
+internal fun applyDetailWaveCurtainUniforms(
+    shader: RuntimeShader,
+    params: DetailWaveCurtainShaderParams,
+    scrollOffsetPx: Float,
+    tSec: Float,
+) {
+    shader.setFloatUniform("iRes", params.w, params.h)
+    shader.setFloatUniform("uContentTopY", scrollOffsetPx)
+    shader.setFloatUniform("uTime", tSec)
+    shader.setFloatUniform("uBaseCrestY", params.baseCrestY)
+    shader.setFloatUniform("uArchLift", params.archLiftPx)
+    shader.setFloatUniform("uDriftAmp", params.driftAmpPx)
+    shader.setFloatUniform("uMinY", params.minClampY)
+    shader.setFloatUniform("uMaxY", params.maxClampY)
+    shader.setFloatUniform("uMeltStartY", params.resolvedMeltStartY)
+    shader.setFloatUniform("uFloorEndY", params.resolvedFloorEndY)
+    shader.setFloatUniform("uDensity", params.density)
+    shader.setFloatUniform("uBevel", params.bevelPx)
+    shader.setFloatUniform("uDepth", params.depthPx)
+    shader.setFloatUniform("uSaturation", params.effectiveSaturation)
+    shader.setFloatUniform("uBrightness", params.bright)
+    shader.setFloatUniform("uDark", params.darkF)
+    shader.setFloatUniform("uDimming", params.dimF)
+    shader.setFloatUniform("uHighlight", params.highlight)
+    shader.setFloatUniform("uLight", params.lx, params.ly)
+    shader.setFloatUniform(
+        "uTint",
+        params.tintColor.red,
+        params.tintColor.green,
+        params.tintColor.blue,
+        params.tintColor.alpha,
+    )
+    shader.setFloatUniform("cBridge", params.bridgeColor.red, params.bridgeColor.green, params.bridgeColor.blue)
+    shader.setFloatUniform("cWarm", params.auroraWarm.red, params.auroraWarm.green, params.auroraWarm.blue)
+    shader.setFloatUniform("cFloor", params.canvasBg.red, params.canvasBg.green, params.canvasBg.blue)
+    shader.setFloatUniform("uUseAuroraCurtain", params.auroraF)
 }
 
 /**
@@ -581,6 +773,8 @@ class WaterfallCoverBackdropHostState internal constructor(
     internal var blurBakeVersion: Long = 0L
     internal var bakedSrcBitmap: ImageBitmap? = null
     internal var bakedBlurSourceBitmap: ImageBitmap? = null
+    internal var bakedWaveBitmap: ImageBitmap? = null
+    internal var bakedWaveKey: DetailWaterfallWaveKey? = null
     internal var bakedBackdropKey: DetailWaterfallBackdropKey? = null
     internal var bakedBlurHardwarePromoted: Boolean = false
     internal val gpuBakeReadyTick = mutableIntStateOf(0)
@@ -612,6 +806,8 @@ class WaterfallCoverBackdropHostState internal constructor(
         bakedBlurInvSy = 1f
         bakedSrcBitmap = null
         bakedBlurSourceBitmap = null
+        bakedWaveBitmap = null
+        bakedWaveKey = null
         bakedBackdropKey = null
         bakedBlurHardwarePromoted = false
         cachedBlurEffect = null
@@ -846,11 +1042,11 @@ fun prewarmDetailWaterfallBackdrop(
     isLight: Boolean,
     filterMode: LightWaterfallFilter,
     glassBlurLevel: Float,
-    @Suppress("UNUSED_PARAMETER") waveLayerHeightPx: Int = 0,
-    @Suppress("UNUSED_PARAMETER") meltStartYPx: Float = Float.NaN,
-    @Suppress("UNUSED_PARAMETER") floorEndYPx: Float = Float.NaN,
-    @Suppress("UNUSED_PARAMETER") glassDistortionLevel: Float = 0.5f,
-    @Suppress("UNUSED_PARAMETER") transitionStyle: LightWaterfallTransitionStyle? = null,
+    waveLayerHeightPx: Int = 0,
+    meltStartYPx: Float = Float.NaN,
+    floorEndYPx: Float = Float.NaN,
+    glassDistortionLevel: Float = 0.5f,
+    transitionStyle: LightWaterfallTransitionStyle? = null,
 ) {
     if (!HardwareBitmapGpuBaker.isSupportedDevice()) return
     val safeBmp = coverBitmap?.takeIf { !it.isRecycled && it.width > 0 && it.height > 0 } ?: return
@@ -921,6 +1117,25 @@ fun prewarmDetailWaterfallBackdrop(
     val blurDp = if (clampedBlurLevel <= 0.001f) 0f else (2.4f + clampedBlurLevel * 4.4f)
     val blurPx = blurDp * density
     val blurPxInt = blurPx.roundToInt()
+    val resolvedWaveParams = if (waveLayerHeightPx > 2 && transitionStyle != null) {
+        computeDetailWaveCurtainShaderParams(
+            w = w,
+            h = waveLayerHeightPx.toFloat(),
+            density = density,
+            anchorPxRaw = anchorPx,
+            meltStartYPxRaw = meltStartYPx.takeIf { it.isFinite() && it > 0f },
+            floorEndYPxRaw = floorEndYPx.takeIf { it.isFinite() && it > 0f },
+            seedColor = seedColor,
+            canvasBg = canvasBg,
+            isLight = isLight,
+            blurLevelRaw = clampedBlurLevel,
+            distortionLevelRaw = glassDistortionLevel,
+            transitionStyle = transitionStyle,
+            lightAngleDegrees = io.github.itshedimisawi.vitro.Glass.Regular.lightAngle,
+        )
+    } else {
+        null
+    }
     val backdropReq = DetailWaterfallBackdropBakeRequest(
         key = gpuKey,
         coverBitmap = safeBmp,
@@ -939,6 +1154,7 @@ fun prewarmDetailWaterfallBackdrop(
         density = density,
         blurPx = blurPx,
         blurPxInt = blurPxInt,
+        waveParams = resolvedWaveParams,
     )
     DetailWaterfallGpuBakeCache.requestBackdropBake(
         req = backdropReq,
@@ -965,6 +1181,9 @@ fun WaterfallFixedCoverBackdrop(
     filterMode: LightWaterfallFilter,
     waveAnchorY: Dp,
     backdropAlphaProvider: () -> Float = { 1f },
+    waveLayerHeightDp: Dp = Dp.Unspecified,
+    meltStartY: Dp = Dp.Unspecified,
+    floorEndY: Dp = Dp.Unspecified,
     modifier: Modifier = Modifier,
 ) {
     val safeBmp = coverBitmap?.takeIf { !it.isRecycled && it.width > 0 && it.height > 0 }
@@ -1105,6 +1324,8 @@ fun WaterfallFixedCoverBackdrop(
             hostState.liveLayersValid = false
             hostState.bakedSrcBitmap = null
             hostState.bakedBlurSourceBitmap = null
+            hostState.bakedWaveBitmap = null
+            hostState.bakedWaveKey = null
             hostState.bakedBackdropKey = null
             hostState.usingLiveBackdropRenderEffect = false
             hostState.backdropDrawnOnce = true
@@ -1253,6 +1474,8 @@ fun WaterfallFixedCoverBackdrop(
                     }
                     hostState.bakedSrcBitmap = gpuHit.srcBitmap
                     hostState.bakedBlurSourceBitmap = gpuHit.srcBitmap
+                    hostState.bakedWaveBitmap = gpuHit.waveBitmap
+                    hostState.bakedWaveKey = gpuHit.waveKey
                     hostState.bakedBackdropKey = gpuKey
                     hostState.hasValidBake = true
                     hostState.liveLayersValid = false
@@ -1285,9 +1508,35 @@ fun WaterfallFixedCoverBackdrop(
             if (hostState.bakedBackdropKey != null && hostState.bakedBackdropKey != gpuKey) {
                 hostState.bakedSrcBitmap = null
                 hostState.bakedBlurSourceBitmap = null
+                hostState.bakedWaveBitmap = null
+                hostState.bakedWaveKey = null
                 hostState.bakedBackdropKey = null
             }
             val bakedDstY = -(baseTopY - panPadPx).coerceAtLeast(0f).roundToInt()
+            val coldWaveParams = if (waveLayerHeightDp != Dp.Unspecified) {
+                val waveH = waveLayerHeightDp.toPx()
+                if (waveH > 2f) {
+                    computeDetailWaveCurtainShaderParams(
+                        w = w,
+                        h = waveH,
+                        density = density,
+                        anchorPxRaw = anchorPx,
+                        meltStartYPxRaw = if (meltStartY != Dp.Unspecified) meltStartY.toPx() else null,
+                        floorEndYPxRaw = if (floorEndY != Dp.Unspecified) floorEndY.toPx() else null,
+                        seedColor = seedColor,
+                        canvasBg = canvasBg,
+                        isLight = isLight,
+                        blurLevelRaw = glassBlurLevel,
+                        distortionLevelRaw = readingStyle.glassDistortionLevel,
+                        transitionStyle = readingStyle.activeWaterfallTransitionStyle(isLight),
+                        lightAngleDegrees = io.github.itshedimisawi.vitro.Glass.Regular.lightAngle,
+                    )
+                } else {
+                    null
+                }
+            } else {
+                null
+            }
             val bakeReq = DetailWaterfallBackdropBakeRequest(
                 key = gpuKey,
                 coverBitmap = safeBmp,
@@ -1306,6 +1555,7 @@ fun WaterfallFixedCoverBackdrop(
                 density = density,
                 blurPx = blurPx,
                 blurPxInt = blurPxInt,
+                waveParams = coldWaveParams,
             )
             DetailWaterfallGpuBakeCache.requestBackdropBake(
                 req = bakeReq,
@@ -1713,54 +1963,94 @@ fun WaterfallWaveLiquidGlassCurtain(
                 val blurInvSy = hostState.bakedBlurInvSy
 
                 val anchorPx = waveAnchorY.toPx().coerceIn(1f, h)
-                val baseCrestY = anchorPx - 16.dp.toPx()
-                val archLiftPx = 28.dp.toPx().coerceAtMost(anchorPx * 0.13f)
-                val driftAmpPx = 4.2.dp.toPx().coerceAtMost(anchorPx * 0.022f)
-                val minClampY = (anchorPx - 52.dp.toPx()).coerceAtLeast(h * 0.16f)
-                val maxClampY = (anchorPx - 6.dp.toPx()).coerceAtLeast(minClampY + 1f)
-                // Reserve 16.dp headroom for the `auroraWave` bottom trough so y=h is ALWAYS 100% solid canvasBg.
-                val waveBottomMarginPx = if (useAuroraCurtain) 16.dp.toPx() else 2.dp.toPx()
-                val maxSafeFloorY = (h - waveBottomMarginPx).coerceAtLeast(maxClampY + 24.dp.toPx())
-                val resolvedFloorEndY = (floorEndY?.toPx() ?: maxSafeFloorY)
-                    .coerceIn(maxClampY + 24.dp.toPx(), maxSafeFloorY)
-                val resolvedMeltStartY = (meltStartY?.toPx() ?: (resolvedFloorEndY - 124.dp.toPx()))
-                    .coerceIn(maxClampY + 8.dp.toPx(), (resolvedFloorEndY - 36.dp.toPx()).coerceAtLeast(maxClampY + 8.dp.toPx()))
+                val waveParams = computeDetailWaveCurtainShaderParams(
+                    w = w,
+                    h = h,
+                    density = density,
+                    anchorPxRaw = anchorPx,
+                    meltStartYPxRaw = meltStartY?.toPx(),
+                    floorEndYPxRaw = floorEndY?.toPx(),
+                    seedColor = seedColor,
+                    canvasBg = canvasBg,
+                    isLight = isLight,
+                    blurLevelRaw = blurLevel,
+                    distortionLevelRaw = distortionLevel,
+                    transitionStyle = transitionStyle,
+                    lightAngleDegrees = glass.lightAngle,
+                    glassSaturation = glass.saturation,
+                    glassDimming = glass.dimming,
+                )
+                val resolvedMeltStartY = waveParams.resolvedMeltStartY
+                val resolvedFloorEndY = waveParams.resolvedFloorEndY
 
-                val distortionScale = 0.55f + 0.45f * distortionLevel
-                // Exact ReadingNow `Ios27GlassVariant.Card` crisp liquid bevel & luminous optics
-                val bevelPx = (14.dp.toPx() * distortionScale).coerceAtLeast(4f)
-                val depthPx = (28.dp.toPx() * distortionScale).coerceAtLeast(0f)
-                val (lx, ly) = computeWaveLightDirection(glass.lightAngle)
-                val bright = if (isLight) {
-                    (0.08f + blurLevel * 0.24f).coerceIn(0.06f, 0.32f)
+                // Zero-RenderEffect resting fast path: during Hero Open flight and Static Detail
+                // rest (`scroll == 0 && t == 0`), blit the pre-baked `1080x1498` AGSL wave HardwareBitmap
+                // directly (~0.08ms GPU, 0 per-frame `RuntimeShaderEffect` FBO flushes, 100% bit-identical
+                // shader output). Instantly switches back to live `refractLayer` on first scroll/breath tick.
+                val prebakedWave = if (scrollOffsetPx <= 0.25f && abs(tSec) <= 0.002f) {
+                    hostState.bakedWaveBitmap?.takeIf { hostState.bakedWaveKey == waveParams.waveKey }
                 } else {
-                    (0.38f + blurLevel * 0.14f).coerceIn(0.36f, 0.52f)
+                    null
                 }
-                val highlight = if (isLight) 1.12f else 1.08f
-                // Exact 1:1 ReadingNow Color Wash translucent jewel-glass tint:
-                // blends `wash.backdropMid` and `wash.glassTintBase` at airy `26%..40%` alpha with
-                // `uSaturation = 1.22f` and sparkling `wash.dissolveBridge` so the wave glass glows
-                // like sunlit crystal water matching ReadingNow's hero card (0 dirty gray mud!).
-                val easeBlur = 0.35f * blurLevel + 0.65f * blurLevel * blurLevel
-                val readingNowWaveTint = lerpColor(wash.backdropMid, wash.glassTintBase, 0.42f)
-                val tintColor = if (isLight) {
-                    readingNowWaveTint.copy(alpha = (0.28f + easeBlur * 0.14f).coerceIn(0.26f, 0.42f))
-                } else {
-                    Color(0xFF1E1E28).copy(alpha = (0.34f + blurLevel * 0.14f).coerceIn(0.32f, 0.48f))
+                if (prebakedWave != null) {
+                    hostState.usingLiveWaveRenderEffect = false
+                    hostState.waveDrawnOnce = true
+                    drawImage(
+                        image = prebakedWave,
+                        dstSize = IntSize(layerW, layerH),
+                        filterQuality = FilterQuality.None,
+                    )
+                    prismCloudBrushes?.let { clouds ->
+                        val span = 1.70f
+                        val x1Frac = (((0.22f + tSec * 0.042f) % span) + span) % span - 0.35f
+                        val x2Frac = (((0.74f - tSec * 0.031f) % span) + span) % span - 0.35f
+                        val x3Frac = (((0.48f + tSec * 0.024f) % span) + span) % span - 0.35f
+                        val driftY = cos((tSec * 0.34f).toDouble()).toFloat() * 7.dp.toPx()
+                        val seamY = (resolvedMeltStartY + resolvedFloorEndY) * 0.52f
+                        val seamOffsetPx = 6.dp.toPx()
+                        val cloudH = ((resolvedFloorEndY - resolvedMeltStartY) * 0.42f).coerceAtLeast(36.dp.toPx())
+                        withTransform({
+                            translate(left = w * x1Frac, top = seamY - seamOffsetPx + driftY * 0.4f)
+                            scale(scaleX = w * 0.48f, scaleY = cloudH, pivot = Offset.Zero)
+                        }) {
+                            drawCircle(brush = clouds[0], radius = 1f, center = Offset.Zero)
+                        }
+                        withTransform({
+                            translate(left = w * x2Frac, top = seamY + seamOffsetPx - driftY * 0.35f)
+                            scale(scaleX = w * 0.44f, scaleY = cloudH * 0.94f, pivot = Offset.Zero)
+                        }) {
+                            drawCircle(brush = clouds[1], radius = 1f, center = Offset.Zero)
+                        }
+                        withTransform({
+                            translate(left = w * x3Frac, top = seamY + driftY * 0.3f)
+                            scale(scaleX = w * 0.40f, scaleY = cloudH * 0.88f, pivot = Offset.Zero)
+                        }) {
+                            drawCircle(brush = clouds[2], radius = 1f, center = Offset.Zero)
+                        }
+                    }
+                    return@drawBehind
                 }
-                val bridgeColor = if (isLight) {
-                    wash.dissolveBridge
-                } else {
-                    lerpColor(canvasBg, wash.dissolveBridge, 0.55f)
-                }
-                val effectiveSaturation = if (isLight) 1.22f else glass.saturation
 
-                val darkF = if (isLight) 0f else 1f
-                val dimF = glass.dimming.coerceIn(0f, 1f)
-                val auroraF = if (useAuroraCurtain) 1f else 0f
+                val baseCrestY = waveParams.baseCrestY
+                val archLiftPx = waveParams.archLiftPx
+                val driftAmpPx = waveParams.driftAmpPx
+                val minClampY = waveParams.minClampY
+                val maxClampY = waveParams.maxClampY
+                val bevelPx = waveParams.bevelPx
+                val depthPx = waveParams.depthPx
+                val lx = waveParams.lx
+                val ly = waveParams.ly
+                val bright = waveParams.bright
+                val highlight = waveParams.highlight
+                val tintColor = waveParams.tintColor
+                val bridgeColor = waveParams.bridgeColor
+                val effectiveSaturation = waveParams.effectiveSaturation
+                val darkF = waveParams.darkF
+                val dimF = waveParams.dimF
+                val auroraF = waveParams.auroraF
                 val tintArgb = tintColor.toArgb()
                 val bridgeArgb = bridgeColor.toArgb()
-                val warmArgb = auroraWarm.toArgb()
+                val warmArgb = waveParams.auroraWarm.toArgb()
                 val floorArgb = canvasBgArgb
 
                 hostState.usingLiveWaveRenderEffect = true

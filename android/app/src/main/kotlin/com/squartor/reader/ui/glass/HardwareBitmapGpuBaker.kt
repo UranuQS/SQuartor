@@ -80,6 +80,7 @@ internal object HardwareBitmapGpuBaker {
     private var workerStageObsidianShader: RuntimeShader? = null
     private var workerStageDarkHalftoneShader: RuntimeShader? = null
     private var workerStageLightHalftoneShader: RuntimeShader? = null
+    private var workerWaveCurtainShader: RuntimeShader? = null
     private val activeStageSessions = CopyOnWriteArraySet<StageWaterfallGpuBakeSession>()
 
     internal fun ensureWorkerRenderer(): HardwareRenderer {
@@ -134,6 +135,12 @@ internal object HardwareBitmapGpuBaker {
             workerGradientShader ?: runCatching { RuntimeShader(WATERFALL_COVER_GRADIENT_MAP_AGSL) }
                 .getOrNull()?.also { workerGradientShader = it }
         }
+    }
+
+    private fun workerWaveShader(): RuntimeShader? {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return null
+        return workerWaveCurtainShader ?: runCatching { RuntimeShader(WATERFALL_WAVE_VITRO_GLASS_AGSL) }
+            .getOrNull()?.also { workerWaveCurtainShader = it }
     }
 
     private fun workerObsidianShader(isHalftone: Boolean): RuntimeShader? {
@@ -565,6 +572,50 @@ internal object HardwareBitmapGpuBaker {
             null
         }
 
+        val waveParams = req.waveParams
+        val waveBake: HeldHardwareBake? = if (waveParams != null &&
+            waveParams.waveKey.width == key.width &&
+            waveParams.waveKey.height > 2
+        ) {
+            val waveShader = workerWaveShader()
+            val waveInputBmp = (blurBake?.bitmap ?: srcBake.bitmap).asAndroidBitmap()
+            if (waveShader != null && !waveInputBmp.isRecycled) {
+                val waveH = waveParams.waveKey.height
+                applyDetailWaveCurtainUniforms(
+                    shader = waveShader,
+                    params = waveParams,
+                    scrollOffsetPx = 0f,
+                    tSec = 0f,
+                )
+                val waveEff = AndroidRenderEffect.createRuntimeShaderEffect(waveShader, "backdrop")
+                val waveNode = RenderNode("SquartorDetailWaveBake")
+                try {
+                    waveNode.setPosition(0, 0, key.width, waveH)
+                    waveNode.setClipToBounds(true)
+                    waveNode.setHasOverlappingRendering(true)
+                    waveNode.setRenderEffect(waveEff)
+                    val wCanvas = waveNode.beginRecording(key.width, waveH)
+                    wCanvas.drawColor(key.floorArgb)
+                    val waveDstRect = Rect(0, -key.panPadPx, key.width, bakedH - key.panPadPx)
+                    val wavePaint = AndroidPaint(AndroidPaint.FILTER_BITMAP_FLAG).apply { isDither = false }
+                    wCanvas.drawBitmap(waveInputBmp, null, waveDstRect, wavePaint)
+                    waveNode.endRecording()
+                    bakeRenderNodeHoldingReaderOnWorkerThread(
+                        node = waveNode,
+                        width = key.width,
+                        height = waveH,
+                        opaque = false,
+                    )
+                } finally {
+                    runCatching { waveNode.discardDisplayList() }
+                }
+            } else {
+                null
+            }
+        } else {
+            null
+        }
+
         return DetailWaterfallBackdropBakeResult(
             srcBitmap = srcBake.bitmap,
             heldImage = srcBake.image,
@@ -573,6 +624,10 @@ internal object HardwareBitmapGpuBaker {
             blurredBlurPxInt = if (blurBake != null) req.blurPxInt else -1,
             blurredHeldImage = blurBake?.image,
             blurredHeldReader = blurBake?.reader,
+            waveBitmap = waveBake?.bitmap,
+            waveKey = if (waveBake != null) waveParams?.waveKey else null,
+            waveHeldImage = waveBake?.image,
+            waveHeldReader = waveBake?.reader,
         )
     }
 }
@@ -611,6 +666,7 @@ internal class DetailWaterfallBackdropBakeRequest(
     val density: Float,
     val blurPx: Float = 0f,
     val blurPxInt: Int = 0,
+    val waveParams: DetailWaveCurtainShaderParams? = null,
 )
 
 internal class DetailWaterfallBackdropBakeResult(
@@ -621,6 +677,10 @@ internal class DetailWaterfallBackdropBakeResult(
     val blurredBlurPxInt: Int = -1,
     private val blurredHeldImage: Image? = null,
     private val blurredHeldReader: ImageReader? = null,
+    val waveBitmap: ImageBitmap? = null,
+    val waveKey: DetailWaterfallWaveKey? = null,
+    private val waveHeldImage: Image? = null,
+    private val waveHeldReader: ImageReader? = null,
 ) {
     private val released = AtomicBoolean(false)
 
@@ -630,13 +690,17 @@ internal class DetailWaterfallBackdropBakeResult(
         val rdr = heldReader
         val bImg = blurredHeldImage
         val bRdr = blurredHeldReader
-        if (img == null && rdr == null && bImg == null && bRdr == null) return
+        val wImg = waveHeldImage
+        val wRdr = waveHeldReader
+        if (img == null && rdr == null && bImg == null && bRdr == null && wImg == null && wRdr == null) return
         HardwareBitmapGpuBaker.postToMain {
             HardwareBitmapGpuBaker.submitOnWorker {
                 runCatching { img?.close() }
                 runCatching { rdr?.close() }
                 runCatching { bImg?.close() }
                 runCatching { bRdr?.close() }
+                runCatching { wImg?.close() }
+                runCatching { wRdr?.close() }
             }
         }
     }
@@ -649,7 +713,7 @@ internal class DetailWaterfallBackdropBakeResult(
  * Frame-0 callback is ever dropped.
  */
 internal object DetailWaterfallGpuBakeCache {
-    private val backdropCache = object : LruCache<DetailWaterfallBackdropKey, DetailWaterfallBackdropBakeResult>(4) {
+    private val backdropCache = object : LruCache<DetailWaterfallBackdropKey, DetailWaterfallBackdropBakeResult>(6) {
         override fun entryRemoved(
             evicted: Boolean,
             key: DetailWaterfallBackdropKey,
@@ -661,7 +725,7 @@ internal object DetailWaterfallGpuBakeCache {
             }
         }
     }
-    private val blurredBackdropCache = LruCache<Pair<DetailWaterfallBackdropKey, Int>, ImageBitmap>(4)
+    private val blurredBackdropCache = LruCache<Pair<DetailWaterfallBackdropKey, Int>, ImageBitmap>(6)
     private val inFlightBackdropWaiters =
         ConcurrentHashMap<DetailWaterfallBackdropKey, CopyOnWriteArrayList<() -> Unit>>()
 

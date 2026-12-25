@@ -97,17 +97,6 @@ internal fun RenderPerfLabSubPage(
             palette = palette,
         ) {
             SettingsToggleRow(
-                title = "转场复用完整闲时金字塔",
-                subtitle = "在读/书架动态瀑布流起飞直接复用 4 层闲时硬件位图，省去首帧录屏与 L1 模糊",
-                checked = RenderPerfLabState.heroFullIdlePyramidOnDynamicWaterfall,
-                palette = palette,
-                onCheckedChange = {
-                    view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
-                    RenderPerfLabState.updateHeroFullIdlePyramidOnDynamicWaterfall(context, it)
-                },
-            )
-            SettingsRowDivider(palette)
-            SettingsToggleRow(
                 title = "滚动期预模糊降频",
                 subtitle = "列表与海报墙滑动时双带预模糊间隔由 28ms 放宽至 52ms，降低高速滚动 GPU 尖峰",
                 checked = RenderPerfLabState.throttlePreBlurDuringScroll,

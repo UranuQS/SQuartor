@@ -89,6 +89,9 @@ internal fun OnlineBrowseVerticalSnapPager(
             h
         }
     }
+    LaunchedEffect(onlineFlipHost, pagerKey, pagerCount, pagerFirstId, pagerHandle.settledPage) {
+        onlineFlipHost?.onlineBrowseVisualSigTickState?.let { it.intValue += 1 }
+    }
 
     val coverlessRowsPerPage = remember(activeComics, isCoverlessNovelFeed, metrics.listAvailStageHeightDp) {
         if (isCoverlessNovelFeed) {

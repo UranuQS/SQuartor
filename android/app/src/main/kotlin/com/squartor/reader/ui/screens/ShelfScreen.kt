@@ -1219,16 +1219,24 @@ fun ShelfScreen(
         LocalVitroBackdrop provides (rootVitroBackdrop ?: activeScreenBackdrop),
         LocalGlassSurfaceDark provides !palette.isLight,
     ) {
+        val shelfFlipHostForAmbient = LocalHomeSearchFlipHost.current
         val isAmbientAnimatingState = remember(
             resolvedIsActiveState,
             seriesUi,
             resolvedIsReaderOverlayActiveState,
+            shelfFlipHostForAmbient,
         ) {
             derivedStateOf {
+                val detailOverlayActive = shelfFlipHostForAmbient != null && (
+                    shelfFlipHostForAmbient.detailPageOverlayContentState.value != null ||
+                        shelfFlipHostForAmbient.standaloneDetailLaunchState.value != null ||
+                        shelfFlipHostForAmbient.retiringDetailFlights.isNotEmpty()
+                    )
                 resolvedIsActiveState.value &&
                     seriesUi.activeSeriesBlockKeyState.value == null &&
                     seriesUi.retainedSeriesBlockState.value == null &&
-                    !resolvedIsReaderOverlayActiveState.value
+                    !resolvedIsReaderOverlayActiveState.value &&
+                    !detailOverlayActive
             }
         }
         val windowContainerSize = LocalWindowInfo.current.containerSize

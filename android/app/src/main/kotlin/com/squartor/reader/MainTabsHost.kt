@@ -113,8 +113,6 @@ internal suspend fun prewarmStatsTypographicCoversForBooks(
     }
 }
 
-internal const val TAB0_DYNAMIC_BITMAP_MAX_DRIFT_SEC = 4.0f
-
 /**
  * Pure visual-content signature of [books] covering ONLY fields rendered on Tab 0 (Home), Tab 1
  * (Shelf), and Tab 2 (Stats). Non-visual metadata hydration during Detail open (e.g. `synopsis`,
@@ -150,24 +148,6 @@ internal fun computeBooksVisualSignature(books: List<BookEntry>): Int {
         h = 31 * h + b.bookmarks.hashCode()
     }
     return h
-}
-
-/**
- * Decides whether Tab 0's already-promoted `HardwareBitmap` can be reused directly on a tab slide
- * without forcing a Frame-0 offscreen re-record and 40-frame live `GraphicsLayer` RenderEffect
- * replay. Sharp waterfall covers slide separately in `waterfallSlideLayer` (0.00px exact sync);
- * `pageLayers[0]` only holds the heavily blurred (`16dp` + frost veil) Hero & Footprint cards.
- */
-internal fun shouldReuseTab0HardwareBitmapForSlide(
-    isSearchFace: Boolean,
-    isDynamicWaterfall: Boolean,
-    curFlowSec: Float,
-    bitmapFlowSec: Float,
-    maxDriftSec: Float = TAB0_DYNAMIC_BITMAP_MAX_DRIFT_SEC,
-): Boolean {
-    if (isSearchFace || !isDynamicWaterfall) return true
-    if (bitmapFlowSec.isNaN() || curFlowSec.isNaN()) return false
-    return kotlin.math.abs(curFlowSec - bitmapFlowSec) <= maxDriftSec
 }
 
 @Composable
@@ -291,8 +271,21 @@ internal fun MainTabLayerPrewarmEffects(
 
     var lastPrewarmedIsLight by remember { mutableStateOf(isLight) }
     val blurBucket = (glassBlurLevel * 100f).roundToInt()
+    val waterfallModeForCache = com.squartor.reader.ui.glass.RenderPerfLabState.waterfallMode
     LaunchedEffect(isLight, blurBucket) {
         for (t in 0..3) {
+            pageLayers[t].compositingStrategy = LayerCompositingStrategy.Auto
+            tabLayerCaches[t].dirtyRevision++
+            tabLayerCaches[t].bitmap = null
+        }
+    }
+    val waterfallModeCacheInitRef = remember { booleanArrayOf(false) }
+    LaunchedEffect(waterfallModeForCache) {
+        if (!waterfallModeCacheInitRef[0]) {
+            waterfallModeCacheInitRef[0] = true
+            return@LaunchedEffect
+        }
+        for (t in 0..1) {
             pageLayers[t].compositingStrategy = LayerCompositingStrategy.Auto
             tabLayerCaches[t].dirtyRevision++
             tabLayerCaches[t].bitmap = null
