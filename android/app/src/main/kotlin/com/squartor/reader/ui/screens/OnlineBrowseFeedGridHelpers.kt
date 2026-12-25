@@ -76,7 +76,19 @@ internal fun OnlineBrowseVerticalSnapPager(
     val density = LocalDensity.current
     val sharedTopChromeHost = LocalSharedTopChromeHost.current
     val pagerHandle = remember(pagerKey) { ShelfBookGridPagerHandle() }
-    SideEffect { activeFeedScrollCheckRef[0] = { pagerHandle.isDraggingOrRebounding } }
+    val onlineFlipHost = LocalHomeSearchFlipHost.current
+    val pagerFirstId = activeComics.firstOrNull()?.id.orEmpty()
+    val pagerCount = activeComics.size
+    SideEffect {
+        activeFeedScrollCheckRef[0] = { pagerHandle.isDraggingOrRebounding }
+        onlineFlipHost?.onlineBrowseVisualSigProvider = {
+            var h = pagerKey.hashCode()
+            h = 31 * h + pagerCount
+            h = 31 * h + pagerFirstId.hashCode()
+            h = 31 * h + pagerHandle.settledPage
+            h
+        }
+    }
 
     val coverlessRowsPerPage = remember(activeComics, isCoverlessNovelFeed, metrics.listAvailStageHeightDp) {
         if (isCoverlessNovelFeed) {

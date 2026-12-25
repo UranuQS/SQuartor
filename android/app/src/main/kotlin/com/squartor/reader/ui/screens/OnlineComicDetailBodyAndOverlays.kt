@@ -42,8 +42,10 @@ import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.node.ModifierNodeElement
+import androidx.compose.ui.node.ObserverModifierNode
 import androidx.compose.ui.node.SemanticsModifierNode
 import androidx.compose.ui.node.invalidateSemantics
+import androidx.compose.ui.node.observeReads
 import androidx.compose.ui.platform.InspectorInfo
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.SemanticsPropertyReceiver
@@ -378,7 +380,7 @@ internal fun OnlineComicDetailMainBody(
     suppressCloseHeroFlight: Boolean,
     isClosing: Boolean,
     isReaderOpen: Boolean,
-    heroOpenSettled: Boolean,
+    heroOpenSettledState: androidx.compose.runtime.State<Boolean>,
     heroProgress: Animatable<Float, androidx.compose.animation.core.AnimationVector1D>,
     measuredTargetRectRef: Array<Rect?>,
     readerHeroSlotAlpha: (String) -> Float,
@@ -618,11 +620,11 @@ internal fun OnlineComicDetailMainBody(
 
     // Calm idle vertical breathing runs ONLY when resting at the top of the page; the moment the
     // user touches, overscrolls, or scrolls up, the portrait nails itself rock-steady at the top.
-    val bannerFlowActiveState = remember(lazyListState, detailOverscroll, heroOpenSettled, isClosing, isReaderOpen) {
+    val bannerFlowActiveState = remember(lazyListState, detailOverscroll, heroOpenSettledState, isClosing, isReaderOpen) {
         derivedStateOf {
             com.squartor.reader.ui.glass.RenderPerfLabState.waterfallMode ==
                 com.squartor.reader.ui.glass.LabWaterfallMode.Dynamic &&
-                heroOpenSettled &&
+                heroOpenSettledState.value &&
                 !isClosing &&
                 !isReaderOpen &&
                 !lazyListState.isScrollInProgress &&
@@ -687,7 +689,6 @@ internal fun OnlineComicDetailMainBody(
     }
     val isOpeningScaleCacheEligible = !isClosing &&
         !suppressCloseHeroFlight &&
-        !heroOpenSettled &&
         launch.originRect != Rect.Zero
 
     Box(
@@ -817,7 +818,8 @@ internal fun OnlineComicDetailMainBody(
                     .nestedScroll(detailOverscroll.nestedScrollConnection)
                     .then(
                         ClearFlyingDetailSemanticsElement(
-                            cleared = !heroOpenSettled || isClosing,
+                            heroOpenSettledState = heroOpenSettledState,
+                            isClosing = isClosing,
                         ),
                     )
                     .graphicsLayer {
@@ -827,6 +829,7 @@ internal fun OnlineComicDetailMainBody(
                         // so Skia rasterizes all CJK glyphs & pills ONCE instead of thrashing the glyph
                         // atlas across all 50 opening frames!
                         val useLazyOpenScaleLayer = isOpeningScaleCacheEligible &&
+                            !heroOpenSettledState.value &&
                             heroProgress.value < com.squartor.reader.HeroMotionSpec.FULLY_EXPANDED_THRESHOLD &&
                             !lazyListState.isScrollInProgress
                         compositingStrategy = if (useLazyOpenScaleLayer) {
@@ -972,7 +975,7 @@ internal fun OnlineComicDetailMainBody(
                 commentsPage = commentsPage,
                 commentsMaxPage = commentsMaxPage,
                 errorMsg = errorMsg,
-                heroOpenSettled = heroOpenSettled,
+                heroOpenSettledState = heroOpenSettledState,
                 reverseChapters = reverseChapters,
                 chapterGroups = derived.chapterGroups,
                 totalRanges = derived.totalRanges,
@@ -1292,27 +1295,52 @@ internal fun OnlineComicDetailTopHeaderColumn(
 }
 
 private data class ClearFlyingDetailSemanticsElement(
-    val cleared: Boolean,
+    val heroOpenSettledState: androidx.compose.runtime.State<Boolean>,
+    val isClosing: Boolean,
 ) : ModifierNodeElement<ClearFlyingDetailSemanticsNode>() {
-    override fun create() = ClearFlyingDetailSemanticsNode(cleared)
+    override fun create() = ClearFlyingDetailSemanticsNode(heroOpenSettledState, isClosing)
     override fun update(node: ClearFlyingDetailSemanticsNode) {
-        if (node.cleared != cleared) {
-            node.cleared = cleared
-            node.invalidateSemantics()
+        val changed = node.heroOpenSettledState !== heroOpenSettledState || node.isClosing != isClosing
+        node.heroOpenSettledState = heroOpenSettledState
+        node.isClosing = isClosing
+        if (changed) {
+            node.refreshClearedState()
         }
     }
     override fun InspectorInfo.inspectableProperties() {
         name = "clearFlyingDetailSemantics"
-        properties["cleared"] = cleared
+        properties["cleared"] = !heroOpenSettledState.value || isClosing
     }
 }
 
 private class ClearFlyingDetailSemanticsNode(
-    var cleared: Boolean,
-) : Modifier.Node(), SemanticsModifierNode {
-    override val shouldClearDescendantSemantics: Boolean get() = cleared
+    var heroOpenSettledState: androidx.compose.runtime.State<Boolean>,
+    var isClosing: Boolean,
+) : Modifier.Node(), SemanticsModifierNode, ObserverModifierNode {
+    private var cachedCleared: Boolean = !heroOpenSettledState.value || isClosing
+
+    override fun onAttach() {
+        refreshClearedState()
+    }
+
+    override fun onObservedReadsChanged() {
+        refreshClearedState()
+    }
+
+    fun refreshClearedState() {
+        var next = false
+        observeReads {
+            next = !heroOpenSettledState.value || isClosing
+        }
+        if (next != cachedCleared) {
+            cachedCleared = next
+            invalidateSemantics()
+        }
+    }
+
+    override val shouldClearDescendantSemantics: Boolean get() = cachedCleared
     override fun SemanticsPropertyReceiver.applySemantics() {
-        if (cleared) hideFromAccessibility()
+        if (cachedCleared) hideFromAccessibility()
     }
 }
 

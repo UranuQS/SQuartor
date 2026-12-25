@@ -44,6 +44,7 @@ import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CopyOnWriteArraySet
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
+import kotlin.math.roundToInt
 import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.withContext
 
@@ -146,13 +147,19 @@ internal object HardwareBitmapGpuBaker {
         }
     }
 
+    private class HeldHardwareBake(
+        val bitmap: ImageBitmap,
+        val image: Image,
+        val reader: ImageReader,
+    )
+
     private fun bakeRenderNodeHoldingReaderOnWorkerThread(
         node: RenderNode,
         width: Int,
         height: Int,
         opaque: Boolean,
         colorSpace: ColorSpace = ColorSpace.get(ColorSpace.Named.SRGB),
-    ): DetailWaterfallBackdropBakeResult? {
+    ): HeldHardwareBake? {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU || isRobolectric) return null
         if (width <= 0 || height <= 0 || width > 4096 || height > 4096) return null
         val reader = ImageReader.newInstance(
@@ -203,10 +210,10 @@ internal object HardwareBitmapGpuBaker {
             // StageWaterfallGpuBakeSession's proven BufferQueue lifecycle) until cache eviction so
             // Adreno / Android 16 HWUI never samples a disconnected/reclaimed HardwareBuffer slot!
             transferredOwnership = true
-            DetailWaterfallBackdropBakeResult(
-                srcBitmap = bmp,
-                heldImage = image,
-                heldReader = reader,
+            HeldHardwareBake(
+                bitmap = bmp,
+                image = image,
+                reader = reader,
             )
         } catch (t: Throwable) {
             runCatching { Log.w("SquartorGpuBaker", "bakeHold failed ${width}x${height}", t) }
@@ -354,20 +361,23 @@ internal object HardwareBitmapGpuBaker {
 
     private fun buildDetailStyleEffectOnWorker(
         req: DetailWaterfallBackdropBakeRequest,
+        targetW: Int,
+        targetH: Int,
+        targetDensity: Float,
+        targetAnchorY: Float,
     ): Pair<Boolean, AndroidRenderEffect?> {
         if (!req.useAgslGradientMap && !req.useAgslObsidianSkylight) {
             return true to null
         }
         val key = req.key
-        val bakedH = key.bakedHeight
         return when {
             req.useAgslGradientMap -> {
                 val isHalftone = req.filterMode == LightWaterfallFilter.halftone
                 val shader = workerGradientShader(isHalftone) ?: return false to null
                 val wash = computeWaterfallColorWashPalette(req.seedColor, key.isLight)
                 if (isHalftone) {
-                    shader.setFloatUniform("iRes", key.width.toFloat(), bakedH.toFloat())
-                    shader.setFloatUniform("uDensity", req.density)
+                    shader.setFloatUniform("iRes", targetW.toFloat(), targetH.toFloat())
+                    shader.setFloatUniform("uDensity", targetDensity)
                     shader.setFloatUniform("cShadow", wash.tritoneShadow.red, wash.tritoneShadow.green, wash.tritoneShadow.blue)
                     shader.setFloatUniform("cMid", wash.duotoneMid.red, wash.duotoneMid.green, wash.duotoneMid.blue)
                     shader.setFloatUniform("cHigh", wash.duotoneHighlight.red, wash.duotoneHighlight.green, wash.duotoneHighlight.blue)
@@ -377,8 +387,8 @@ internal object HardwareBitmapGpuBaker {
                     val cM = if (isDuo) wash.duotoneMid else wash.tritoneMid
                     val cH = if (isDuo) wash.duotoneHighlight else wash.tritoneHighlight
                     val midPos = if (isDuo) 0.54f else 0.46f
-                    shader.setFloatUniform("iRes", key.width.toFloat(), bakedH.toFloat())
-                    shader.setFloatUniform("uDensity", req.density)
+                    shader.setFloatUniform("iRes", targetW.toFloat(), targetH.toFloat())
+                    shader.setFloatUniform("uDensity", targetDensity)
                     shader.setFloatUniform("uLowResFactor", req.lowResFactor)
                     shader.setFloatUniform("cShadow", cS.red, cS.green, cS.blue)
                     shader.setFloatUniform("cMid", cM.red, cM.green, cM.blue)
@@ -411,12 +421,12 @@ internal object HardwareBitmapGpuBaker {
                     (c0 * 0.66).coerceIn(0.036, 0.086) * cScale,
                     refinedHue,
                 )
-                shader.setFloatUniform("iRes", key.width.toFloat(), bakedH.toFloat())
-                shader.setFloatUniform("uDensity", req.density)
+                shader.setFloatUniform("iRes", targetW.toFloat(), targetH.toFloat())
+                shader.setFloatUniform("uDensity", targetDensity)
                 if (!isHalftone) {
                     shader.setFloatUniform("uLowResFactor", req.lowResFactor)
                 }
-                shader.setFloatUniform("uWaveAnchorY", (key.anchorPx + key.panPadPx).toFloat())
+                shader.setFloatUniform("uWaveAnchorY", targetAnchorY)
                 shader.setFloatUniform("uSkyLight", cSkyLight.red, cSkyLight.green, cSkyLight.blue)
                 shader.setFloatUniform("uSkyVeil", cSkyVeil.red, cSkyVeil.green, cSkyVeil.blue)
                 shader.setFloatUniform("uFloor", req.canvasBg.red, req.canvasBg.green, req.canvasBg.blue)
@@ -433,7 +443,13 @@ internal object HardwareBitmapGpuBaker {
         if (req.coverBitmap.isRecycled) return null
         val key = req.key
         val bakedH = key.bakedHeight
-        val (styleOk, styleEffect) = buildDetailStyleEffectOnWorker(req)
+        val (styleOk, styleEffect) = buildDetailStyleEffectOnWorker(
+            req = req,
+            targetW = key.width,
+            targetH = bakedH,
+            targetDensity = req.density,
+            targetAnchorY = (key.anchorPx + key.panPadPx).toFloat(),
+        )
         if (!styleOk) return null
 
         val bmpPaint = AndroidPaint(AndroidPaint.FILTER_BITMAP_FLAG).apply {
@@ -464,12 +480,14 @@ internal object HardwareBitmapGpuBaker {
 
         // Single-pass GPU backdrop bake holding `Image` + `ImageReader` alive until cache eviction
         // (1:1 StageWaterfallGpuBakeSession lifecycle on Home):
-        // - Renders ONLY `styleEffect` over `req.coverBitmap` into a pan-padded `HardwareBitmap`
+        // - Pass 1 renders `styleEffect` over `req.coverBitmap` into a pan-padded `HardwareBitmap`
         //   (`curW x (curH + 2 * panPadPx)`), with 0 worker-side `ImageReader -> ImageReader` chaining.
-        // - Main RenderThread then blurs `srcBitmap` ONCE at 0.5x into `bakedBlurLayer` (exact same
-        //   proven pipeline as Home's `SharedPreBlurredVitroBackdrop` — 0% probabilistic black rate!).
+        // - Pass 2 independently renders `createChainEffect(blurEff, dsStyleEffect)` directly from
+        //   `req.coverBitmap` into a 0.5x `HardwareBitmap` (`dsW x dsH`, holding its own Image +
+        //   ImageReader), severing Android 16 HWUI's nested Wave-AGSL -> live-BlurEffect cascade on
+        //   all 55+ Hero open flight frames right from Frame 0!
         val node = RenderNode("SquartorDetailSrcBake")
-        return try {
+        val srcBake = try {
             node.setPosition(0, 0, key.width, bakedH)
             node.setClipToBounds(true)
             node.setHasOverlappingRendering(false)
@@ -491,7 +509,71 @@ internal object HardwareBitmapGpuBaker {
             )
         } finally {
             runCatching { node.discardDisplayList() }
+        } ?: return null
+
+        val dsBlurPx = req.blurPx * 0.5f
+        val blurBake: HeldHardwareBake? = if (dsBlurPx > 0.35f && req.blurPxInt > 0 && !req.coverBitmap.isRecycled) {
+            val dsW = (key.width * 0.5f).roundToInt().coerceAtLeast(1)
+            val dsH = (bakedH * 0.5f).roundToInt().coerceAtLeast(1)
+            val sx = dsW.toFloat() / key.width.toFloat()
+            val sy = dsH.toFloat() / bakedH.toFloat()
+            val (dsStyleOk, dsStyleEffect) = buildDetailStyleEffectOnWorker(
+                req = req,
+                targetW = dsW,
+                targetH = dsH,
+                targetDensity = req.density * sx,
+                targetAnchorY = (key.anchorPx + key.panPadPx).toFloat() * sy,
+            )
+            if (dsStyleOk) {
+                val dsBlurEff = AndroidRenderEffect.createBlurEffect(
+                    dsBlurPx,
+                    dsBlurPx,
+                    Shader.TileMode.CLAMP,
+                )
+                val combinedEff = if (dsStyleEffect != null) {
+                    AndroidRenderEffect.createChainEffect(dsBlurEff, dsStyleEffect)
+                } else {
+                    dsBlurEff
+                }
+                val blurNode = RenderNode("SquartorDetailBlurBake")
+                try {
+                    blurNode.setPosition(0, 0, dsW, dsH)
+                    blurNode.setClipToBounds(true)
+                    blurNode.setHasOverlappingRendering(false)
+                    blurNode.setRenderEffect(combinedEff)
+                    val bCanvas = blurNode.beginRecording(dsW, dsH)
+                    bCanvas.drawColor(key.floorArgb)
+                    bCanvas.scale(sx, sy)
+                    bCanvas.drawBitmap(req.coverBitmap, null, dstRect, bmpPaint)
+                    if (veilPaint != null) {
+                        bCanvas.drawRect(0f, 0f, key.width.toFloat(), veilBottomY, veilPaint)
+                    }
+                    blurNode.endRecording()
+                    bakeRenderNodeHoldingReaderOnWorkerThread(
+                        node = blurNode,
+                        width = dsW,
+                        height = dsH,
+                        opaque = true,
+                    )
+                } finally {
+                    runCatching { blurNode.discardDisplayList() }
+                }
+            } else {
+                null
+            }
+        } else {
+            null
         }
+
+        return DetailWaterfallBackdropBakeResult(
+            srcBitmap = srcBake.bitmap,
+            heldImage = srcBake.image,
+            heldReader = srcBake.reader,
+            blurredBitmap = blurBake?.bitmap,
+            blurredBlurPxInt = if (blurBake != null) req.blurPxInt else -1,
+            blurredHeldImage = blurBake?.image,
+            blurredHeldReader = blurBake?.reader,
+        )
     }
 }
 
@@ -527,12 +609,18 @@ internal class DetailWaterfallBackdropBakeRequest(
     val topVeilAlpha: Float,
     val lowResFactor: Float,
     val density: Float,
+    val blurPx: Float = 0f,
+    val blurPxInt: Int = 0,
 )
 
 internal class DetailWaterfallBackdropBakeResult(
     val srcBitmap: ImageBitmap,
     private val heldImage: Image? = null,
     private val heldReader: ImageReader? = null,
+    val blurredBitmap: ImageBitmap? = null,
+    val blurredBlurPxInt: Int = -1,
+    private val blurredHeldImage: Image? = null,
+    private val blurredHeldReader: ImageReader? = null,
 ) {
     private val released = AtomicBoolean(false)
 
@@ -540,11 +628,15 @@ internal class DetailWaterfallBackdropBakeResult(
         if (!released.compareAndSet(false, true)) return
         val img = heldImage
         val rdr = heldReader
-        if (img == null && rdr == null) return
+        val bImg = blurredHeldImage
+        val bRdr = blurredHeldReader
+        if (img == null && rdr == null && bImg == null && bRdr == null) return
         HardwareBitmapGpuBaker.postToMain {
             HardwareBitmapGpuBaker.submitOnWorker {
                 runCatching { img?.close() }
                 runCatching { rdr?.close() }
+                runCatching { bImg?.close() }
+                runCatching { bRdr?.close() }
             }
         }
     }

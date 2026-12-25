@@ -826,7 +826,7 @@ internal fun OnlineDetailIncomingChaptersPreview(
                                 isRead = isRead,
                                 showTopDivider = rowIdx > 0,
                                 dividerColor = dividerInk,
-                                heroSettled = true,
+                                heroSettledProvider = { true },
                                 accentOnGlass = accentOnGlass,
                                 textColorNormal = palette.text,
                                 tileActiveBg = tileActiveBg,
@@ -877,7 +877,7 @@ internal fun LazyListScope.onlineDetailLowerBodyItems(
     commentsPage: Int,
     commentsMaxPage: Int,
     errorMsg: String?,
-    heroOpenSettled: Boolean,
+    heroOpenSettledState: androidx.compose.runtime.State<Boolean>,
     reverseChapters: Boolean,
     chapterGroups: List<ComicChapterGroup>,
     totalRanges: Int,
@@ -1063,17 +1063,18 @@ internal fun LazyListScope.onlineDetailLowerBodyItems(
                 ) {
                 when (chapterBodyState) {
                     "loading" -> {
+                        val animateShimmerNow = heroOpenSettledState.value
                         if (isLightNovel) {
                             OnlineNovelDirectoryShimmerList(
                                 palette = palette,
                                 dividerColor = dividerInk,
-                                animateShimmer = heroOpenSettled,
+                                animateShimmer = animateShimmerNow,
                             )
                         } else {
                             OnlineComicChapterShimmerGrid(
                                 isDark = isDark,
                                 dividerColor = dividerInk,
-                                animateShimmer = heroOpenSettled,
+                                animateShimmer = animateShimmerNow,
                             )
                         }
                     }
@@ -1369,7 +1370,7 @@ internal fun LazyListScope.onlineDetailLowerBodyItems(
                             isRead = isRead,
                             showTopDivider = rowIdx > 0,
                             dividerColor = dividerInk,
-                            heroSettled = heroOpenSettled,
+                            heroSettledProvider = { heroOpenSettledState.value },
                             accentOnGlass = accentOnGlass,
                             textColorNormal = palette.text,
                             tileActiveBg = tileActiveBg,

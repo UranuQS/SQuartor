@@ -110,7 +110,18 @@ internal fun OnlineSearchTypingHistoryView(
     val readingStyle = LocalReadingStyle.current
     val isDark = !palette.isLight
     val typingListState = rememberLazyListState()
-    SideEffect { activeFeedScrollCheckRef[0] = { typingListState.isScrollInProgress } }
+    val typingFlipHost = LocalHomeSearchFlipHost.current
+    val typingHistoryCount = searchHistory.size
+    SideEffect {
+        activeFeedScrollCheckRef[0] = { typingListState.isScrollInProgress }
+        typingFlipHost?.onlineBrowseVisualSigProvider = {
+            var h = 17
+            h = 31 * h + typingHistoryCount
+            h = 31 * h + typingListState.firstVisibleItemIndex
+            h = 31 * h + (typingListState.firstVisibleItemScrollOffset / 16)
+            h
+        }
+    }
     val typingOverscrollMod = Modifier.shelfTanhVerticalOverscroll()
     CompositionLocalProvider(LocalOverscrollFactory provides null) {
         LazyColumn(
@@ -377,7 +388,19 @@ internal fun OnlineGroupedSearchResultsView(
             groupedListState.scrollToItem(0)
         }
     }
-    SideEffect { activeFeedScrollCheckRef[0] = { groupedListState.isScrollInProgress } }
+    val groupedFlipHost = LocalHomeSearchFlipHost.current
+    val groupedSectionCount = nonEmptySections.size
+    SideEffect {
+        activeFeedScrollCheckRef[0] = { groupedListState.isScrollInProgress }
+        groupedFlipHost?.onlineBrowseVisualSigProvider = {
+            var h = 31
+            h = 31 * h + groupedSectionCount
+            h = 31 * h + (firstNonEmptySourceKey?.hashCode() ?: 0)
+            h = 31 * h + groupedListState.firstVisibleItemIndex
+            h = 31 * h + (groupedListState.firstVisibleItemScrollOffset / 16)
+            h
+        }
+    }
     val groupedScrolled by remember(groupedListState) {
         derivedStateOf {
             groupedListState.firstVisibleItemIndex > 1 || groupedListState.firstVisibleItemScrollOffset > 0

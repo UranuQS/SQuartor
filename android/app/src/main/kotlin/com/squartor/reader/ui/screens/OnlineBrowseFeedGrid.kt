@@ -640,7 +640,21 @@ internal fun OnlineBrowseFeedGridView(
         }
     }
     if (!useVerticalSnapPager) {
-        SideEffect { activeFeedScrollCheckRef[0] = { feedGridState.isScrollInProgress } }
+        val onlineFlipHost = LocalHomeSearchFlipHost.current
+        val feedFirstComicId = activeComics.firstOrNull()?.id.orEmpty()
+        val feedCount = activeComics.size
+        val feedTabId = target.tabId
+        SideEffect {
+            activeFeedScrollCheckRef[0] = { feedGridState.isScrollInProgress }
+            onlineFlipHost?.onlineBrowseVisualSigProvider = {
+                var h = feedTabId.hashCode()
+                h = 31 * h + feedCount
+                h = 31 * h + feedFirstComicId.hashCode()
+                h = 31 * h + feedGridState.firstVisibleItemIndex
+                h = 31 * h + (feedGridState.firstVisibleItemScrollOffset / 16)
+                h
+            }
+        }
     }
     val hasDockAlignSpacerInGrid = columnsCount == 3 &&
         activeComics.size > 9 &&

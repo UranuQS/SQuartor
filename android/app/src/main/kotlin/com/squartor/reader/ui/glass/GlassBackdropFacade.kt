@@ -380,9 +380,11 @@ fun Modifier.subpageGlassSceneBackdrop(
     topOnly: Boolean = false,
     topOnlyFraction: Float = 0.28f,
     topOnlyMinBakeIntervalMs: Long = 28L,
+    topOnlyMinBakeIntervalMsProvider: (() -> Long)? = null,
     useHeroPatchFreeze: Boolean = false,
     recordBackingColor: Color = Color.Unspecified,
     recordAndBakeEnabledProvider: (() -> Boolean)? = null,
+    contentDrawsOpaqueBacking: Boolean = false,
 ): Modifier {
     val heroPatchHost = if (useHeroPatchFreeze) LocalHeroBackdropPatchOverlayHost.current else null
     val backingRecordLayer = if (recordBackingColor.isSpecified && !useHeroPatchFreeze) {
@@ -392,7 +394,7 @@ fun Modifier.subpageGlassSceneBackdrop(
     } else {
         null
     }
-    val singlePassContentLayer = if (backingRecordLayer != null) {
+    val singlePassContentLayer = if (backingRecordLayer != null && !contentDrawsOpaqueBacking) {
         androidx.compose.ui.graphics.rememberGraphicsLayer()
     } else {
         null
@@ -433,13 +435,14 @@ fun Modifier.subpageGlassSceneBackdrop(
             val forceImmediateBake = modeTransitioned || justEnabledRecord || heroPatchDirty || refreshRequested
             val w = size.width.roundToInt().coerceAtLeast(1)
             val h = size.height.roundToInt().coerceAtLeast(1)
+            val resolvedTopOnlyMinBakeMs = topOnlyMinBakeIntervalMsProvider?.invoke() ?: topOnlyMinBakeIntervalMs
             val skipBackingRecordForThrottle = if (bundle.usePreBlur && !forceImmediateBake) {
                 if (heroFreeze && bundle.preBlur.hasBaked) {
                     true
                 } else {
                     val expectedMinMs = when {
                         fullFrameNow -> 48L
-                        topOnly -> topOnlyMinBakeIntervalMs
+                        topOnly -> resolvedTopOnlyMinBakeMs
                         else -> 28L
                     }
                     val expectedRegionH = when {
@@ -462,15 +465,24 @@ fun Modifier.subpageGlassSceneBackdrop(
             } else {
                 false
             }
-            if (backingRecordLayer != null && singlePassContentLayer != null && !skipBackingRecordForThrottle) {
-                singlePassContentLayer.record(size = IntSize(w, h)) {
+            if (backingRecordLayer != null && !skipBackingRecordForThrottle) {
+                if (contentDrawsOpaqueBacking) {
+                    backingRecordLayer.record(size = IntSize(w, h)) {
+                        this@drawWithContent.drawContent()
+                    }
+                    drawLayer(backingRecordLayer)
+                } else if (singlePassContentLayer != null) {
+                    singlePassContentLayer.record(size = IntSize(w, h)) {
+                        this@drawWithContent.drawContent()
+                    }
+                    backingRecordLayer.record(size = IntSize(w, h)) {
+                        drawRect(recordBackingColor)
+                        drawLayer(singlePassContentLayer)
+                    }
+                    drawLayer(singlePassContentLayer)
+                } else {
                     this@drawWithContent.drawContent()
                 }
-                backingRecordLayer.record(size = IntSize(w, h)) {
-                    drawRect(recordBackingColor)
-                    drawLayer(singlePassContentLayer)
-                }
-                drawLayer(singlePassContentLayer)
             } else {
                 this@drawWithContent.drawContent()
             }
@@ -502,7 +514,7 @@ fun Modifier.subpageGlassSceneBackdrop(
                             downsampleScale = bundle.preBlurScale,
                             heightFraction = topOnlyFraction,
                             sourceCoords = bundle.coordsRef[0],
-                            minBakeIntervalMs = if (forceImmediateBake) 0L else topOnlyMinBakeIntervalMs,
+                            minBakeIntervalMs = if (forceImmediateBake) 0L else resolvedTopOnlyMinBakeMs,
                             heroPatchSignature = curHeroPatchSig,
                         )
                     } else {

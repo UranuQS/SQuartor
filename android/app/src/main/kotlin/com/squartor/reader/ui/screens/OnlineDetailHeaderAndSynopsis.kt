@@ -56,6 +56,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -615,11 +616,17 @@ private fun OnlineDetailInlineRightTagStrip(
         }
         val chipKey = "$tagNamespace::$tag"
         val chipCoordsRef = remember(tagNamespace, tag) { arrayOfNulls<LayoutCoordinates>(1) }
-        val animatedTagTextColor by animateColorAsState(
-            targetValue = if (isBlocked) chipTextColor.copy(alpha = 0.56f) else chipTextColor,
-            animationSpec = tween(durationMillis = 180, easing = FastOutSlowInEasing),
-            label = "tagChipBlockedTextColor",
-        )
+        var everBlocked by remember(tag) { mutableStateOf(isBlocked) }
+        if (isBlocked && !everBlocked) everBlocked = true
+        val resolvedTagTextColor = if (everBlocked) {
+            animateColorAsState(
+                targetValue = if (isBlocked) chipTextColor.copy(alpha = 0.56f) else chipTextColor,
+                animationSpec = tween(durationMillis = 180, easing = FastOutSlowInEasing),
+                label = "tagChipBlockedTextColor",
+            ).value
+        } else {
+            chipTextColor
+        }
         Row(
             verticalAlignment = Alignment.CenterVertically,
             modifier = Modifier
@@ -663,33 +670,35 @@ private fun OnlineDetailInlineRightTagStrip(
                 .background(chipGlassBg, CircleShape)
                 .padding(horizontal = 10.dp),
         ) {
-            AnimatedVisibility(
-                visible = isBlocked,
-                enter = expandHorizontally(
-                    expandFrom = Alignment.Start,
-                    animationSpec = tween(durationMillis = 220, easing = FastOutSlowInEasing),
-                ) + fadeIn(tween(durationMillis = 160)),
-                exit = shrinkHorizontally(
-                    shrinkTowards = Alignment.Start,
-                    animationSpec = tween(durationMillis = 200, easing = FastOutSlowInEasing),
-                ) + fadeOut(tween(durationMillis = 140)),
-                label = "tagChipBlockedDot",
-            ) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Box(
-                        modifier = Modifier
-                            .size(5.dp)
-                            .clip(CircleShape)
-                            .background(Color(0xFFFF453A)),
-                    )
-                    Spacer(modifier = Modifier.width(4.dp))
+            if (everBlocked) {
+                AnimatedVisibility(
+                    visible = isBlocked,
+                    enter = expandHorizontally(
+                        expandFrom = Alignment.Start,
+                        animationSpec = tween(durationMillis = 220, easing = FastOutSlowInEasing),
+                    ) + fadeIn(tween(durationMillis = 160)),
+                    exit = shrinkHorizontally(
+                        shrinkTowards = Alignment.Start,
+                        animationSpec = tween(durationMillis = 200, easing = FastOutSlowInEasing),
+                    ) + fadeOut(tween(durationMillis = 140)),
+                    label = "tagChipBlockedDot",
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Box(
+                            modifier = Modifier
+                                .size(5.dp)
+                                .clip(CircleShape)
+                                .background(Color(0xFFFF453A)),
+                        )
+                        Spacer(modifier = Modifier.width(4.dp))
+                    }
                 }
             }
             Text(
                 text = displayTag,
                 style = TextStyle(
                     fontFamily = com.squartor.reader.ui.theme.LocalSquartorUiFontFamily.current,
-                    color = animatedTagTextColor,
+                    color = resolvedTagTextColor,
                     fontSize = 11.5.sp,
                     fontWeight = FontWeight.Medium,
                     textDecoration = if (isBlocked) androidx.compose.ui.text.style.TextDecoration.LineThrough else null,

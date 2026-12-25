@@ -927,11 +927,6 @@ internal fun OnlineComicUpdatesFullScreenPage(
                                         transitionStyle = st.activeWaterfallTransitionStyle(pal.isLight),
                                     )
                                 }
-                                if (OnlineComicBlurredHeaderCache.get(summaryKey) == null) {
-                                    scope.launch(kotlinx.coroutines.Dispatchers.Default) {
-                                        OnlineComicBlurredHeaderCache.getOrCreate(summaryKey, resolvedBmp)
-                                    }
-                                }
                                 if (rect.width >= 8f && rect.height >= 8f) {
                                     flipHost.activeDetailBackdropCoverPatchState.value =
                                         com.squartor.reader.ui.glass.HeroBackdropCoverPatch(

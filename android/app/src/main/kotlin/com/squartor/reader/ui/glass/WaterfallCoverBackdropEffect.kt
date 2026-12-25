@@ -845,7 +845,7 @@ fun prewarmDetailWaterfallBackdrop(
     canvasBg: Color,
     isLight: Boolean,
     filterMode: LightWaterfallFilter,
-    @Suppress("UNUSED_PARAMETER") glassBlurLevel: Float,
+    glassBlurLevel: Float,
     @Suppress("UNUSED_PARAMETER") waveLayerHeightPx: Int = 0,
     @Suppress("UNUSED_PARAMETER") meltStartYPx: Float = Float.NaN,
     @Suppress("UNUSED_PARAMETER") floorEndYPx: Float = Float.NaN,
@@ -917,6 +917,10 @@ fun prewarmDetailWaterfallBackdrop(
             else -> 0f
         }
     }
+    val clampedBlurLevel = glassBlurLevel.coerceIn(0f, 1f)
+    val blurDp = if (clampedBlurLevel <= 0.001f) 0f else (2.4f + clampedBlurLevel * 4.4f)
+    val blurPx = blurDp * density
+    val blurPxInt = blurPx.roundToInt()
     val backdropReq = DetailWaterfallBackdropBakeRequest(
         key = gpuKey,
         coverBitmap = safeBmp,
@@ -933,6 +937,8 @@ fun prewarmDetailWaterfallBackdrop(
         topVeilAlpha = topVeilAlpha,
         lowResFactor = lowResFactor,
         density = density,
+        blurPx = blurPx,
+        blurPxInt = blurPxInt,
     )
     DetailWaterfallGpuBakeCache.requestBackdropBake(
         req = backdropReq,
@@ -1183,7 +1189,8 @@ fun WaterfallFixedCoverBackdrop(
                     hostState.blurPassLayer.renderEffect = null
                     hostState.blurPassLayer.compositingStrategy = LayerCompositingStrategy.Auto
                     if (dsBlurPx > 0.35f) {
-                        val cachedBlurred = DetailWaterfallGpuBakeCache.peekBlurredBitmap(gpuKey, blurPxInt)
+                        val cachedBlurred = gpuHit.blurredBitmap?.takeIf { gpuHit.blurredBlurPxInt == blurPxInt }
+                            ?: DetailWaterfallGpuBakeCache.peekBlurredBitmap(gpuKey, blurPxInt)
                         if (cachedBlurred != null) {
                             hostState.bakedBlurLayer.compositingStrategy = LayerCompositingStrategy.Auto
                             hostState.bakedBlurLayer.clip = true
@@ -1292,6 +1299,8 @@ fun WaterfallFixedCoverBackdrop(
                 topVeilAlpha = topBreathingVeilAlpha,
                 lowResFactor = lowResFactor,
                 density = density,
+                blurPx = blurPx,
+                blurPxInt = blurPxInt,
             )
             DetailWaterfallGpuBakeCache.requestBackdropBake(
                 req = bakeReq,

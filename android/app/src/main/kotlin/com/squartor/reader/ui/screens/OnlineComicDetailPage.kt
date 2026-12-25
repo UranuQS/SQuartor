@@ -463,14 +463,15 @@ internal fun OnlineComicDetailFullScreenContent(
 
     // Latched per-launch open-settle flag: flips false -> true ONCE when THIS launch's Hero lands
     // (>= 0.985f) and resets cleanly on rapid re-entry of the same book so predictive back never
-    // engages during an in-flight reopen animation.
-    var heroOpenSettled by remember(launch.launchId, launch.skipOpenHeroAnimation) {
+    // engages during an in-flight reopen animation. Kept as a State object (never read directly in
+    // OnlineComicDetailFullScreenContent composition) to eliminate the 21ms landing recomposition storm!
+    val heroOpenSettledState = remember(launch.launchId, launch.skipOpenHeroAnimation) {
         mutableStateOf(launch.skipOpenHeroAnimation || launch.originRect == Rect.Zero)
     }
     LaunchedEffect(launch.launchId, launch.skipOpenHeroAnimation) {
-        if (!heroOpenSettled) {
+        if (!heroOpenSettledState.value) {
             snapshotFlow { heroProgress.value >= 0.985f }.first { it }
-            heroOpenSettled = true
+            heroOpenSettledState.value = true
         }
     }
 
@@ -920,7 +921,7 @@ internal fun OnlineComicDetailFullScreenContent(
                         !isOriginShelfBookRemoved &&
                         !isOriginOnlineItemBlockedNow() &&
                         !slotGoneNow &&
-                        heroOpenSettled &&
+                        heroOpenSettledState.value &&
                         heroProgress.value >= 0.985f
                 }
                 if (allowInteractiveDrag == true) {
@@ -1347,15 +1348,16 @@ internal fun OnlineComicDetailFullScreenContent(
     // so inner sections stay at 1f to avoid double-fading.
     val detailContentRevealAlphaState = remember(summaryKey, launch.originRect) {
         derivedStateOf {
-            val p = heroProgress.value.coerceIn(0f, 1f)
             when {
                 suppressCloseHeroFlight -> 1f
                 launch.originRect != Rect.Zero -> 1f
                 !isClosing -> {
+                    val p = heroProgress.value.coerceIn(0f, 1f)
                     val t = ((p - 0.08f) / 0.28f).coerceIn(0f, 1f)
                     t * t * (3f - 2f * t)
                 }
                 else -> {
+                    val p = heroProgress.value.coerceIn(0f, 1f)
                     val t = ((p - 0.16f) / 0.48f).coerceIn(0f, 1f)
                     t * t * (3f - 2f * t)
                 }
@@ -1385,12 +1387,15 @@ internal fun OnlineComicDetailFullScreenContent(
     // synchronously from CoverAssetCache when already in shelf or transient history so Frame 0 needs
     // ZERO mid-flight color snaps. Only defer extraction during flight for HARDWARE bitmaps (which
     // require a GPU->CPU copy); software bitmaps resolve in <0.3ms immediately.
+    val needsDeferredHardwareCoverExtract = coverBmp?.config == Bitmap.Config.HARDWARE &&
+        shelfSeedCoverColor == null &&
+        OnlineComicCoverAccentCache.peekOrSeed(summaryKey, null, coverBmp) == null
     val coverAccentTokens = rememberOnlineComicAccentTokens(
         bitmap = coverBmp,
         cacheKey = summaryKey,
         palette = palette,
         seedColor = shelfSeedCoverColor,
-        deferExtraction = !heroOpenSettled && (coverBmp?.config == Bitmap.Config.HARDWARE),
+        deferExtraction = needsDeferredHardwareCoverExtract && !heroOpenSettledState.value,
     )
     val auraPrimary = coverAccentTokens.primarySolidBg
     val auraSecondary = coverAccentTokens.accentOnGlass
@@ -1580,9 +1585,13 @@ internal fun OnlineComicDetailFullScreenContent(
     // Background-prefetch target chapter's episode list + Page 1 full-res bitmap AFTER the open
     // Hero spring & idle warm-bake settle, and CANCEL IMMEDIATELY on `isClosing` so QuickJS/HTTP/
     // 1600px BitmapFactory decode NEVER contends with the 144Hz close animation!
-    LaunchedEffect(isLightNovel, loadedDetails?.id, loadedDetails?.chapters?.size, effectiveCurrentChapterIndex, heroOpenSettled) {
+    LaunchedEffect(isLightNovel, loadedDetails?.id, loadedDetails?.chapters?.size, effectiveCurrentChapterIndex, launch.launchId) {
         val d = loadedDetails ?: return@LaunchedEffect
-        if (isLightNovel || !heroOpenSettled || isClosing) return@LaunchedEffect
+        if (isLightNovel || isClosing) return@LaunchedEffect
+        if (!heroOpenSettledState.value) {
+            snapshotFlow { heroOpenSettledState.value || isClosing }.first { it }
+        }
+        if (isClosing) return@LaunchedEffect
         coroutineScope {
             val prefetchJob = launch {
                 delay(80L)
@@ -1993,12 +2002,12 @@ internal fun OnlineComicDetailFullScreenContent(
         }
     }
     val detailLayoutDirection = androidx.compose.ui.platform.LocalLayoutDirection.current
-    val detailTopBreathingActive by remember(lazyListState, heroOpenSettled, isClosing, isReaderOpen) {
+    val detailTopBreathingActiveState = remember(lazyListState, heroOpenSettledState, isClosingState, isReaderOpen) {
         derivedStateOf {
             com.squartor.reader.ui.glass.RenderPerfLabState.waterfallMode ==
                 com.squartor.reader.ui.glass.LabWaterfallMode.Dynamic &&
-                heroOpenSettled &&
-                !isClosing &&
+                heroOpenSettledState.value &&
+                !isClosingState.value &&
                 !isReaderOpen &&
                 !lazyListState.isScrollInProgress &&
                 lazyListState.firstVisibleItemIndex == 0 &&
@@ -2010,43 +2019,41 @@ internal fun OnlineComicDetailFullScreenContent(
     // while severing Android 16 HWUI's per-frame BlurEffect cascade on static Detail & Close!
     LaunchedEffect(
         summaryKey,
-        detailPreBlurBundle.preBlur.bakedLayerBakeTickState.intValue,
-        heroOpenSettled,
-        isClosing,
+        launch.launchId,
         isReaderOpen,
         showShelfSheet,
         activeTagMenuTarget != null,
-        detailTopBreathingActive,
     ) {
-        if (!detailPreBlurBundle.usePreBlur ||
-            !heroOpenSettled ||
-            isClosing ||
-            isReaderOpen ||
-            showShelfSheet ||
-            activeTagMenuTarget != null ||
-            detailTopBreathingActive ||
-            detailPreBlurBundle.preBlur.bakedLayerHardwarePromoted
-        ) {
+        if (!detailPreBlurBundle.usePreBlur || isReaderOpen || showShelfSheet || activeTagMenuTarget != null) {
             return@LaunchedEffect
         }
-        delay(120L)
-        fun stillIdleForDetailPreBlurPromote(): Boolean =
-            heroOpenSettled &&
-                !isClosing &&
-                !isReaderOpen &&
-                !showShelfSheet &&
-                activeTagMenuTarget == null &&
-                !detailTopBreathingActive &&
-                !lazyListState.isScrollInProgress &&
-                !detailPreBlurBundle.preBlur.bakedLayerHardwarePromoted
-        if (!stillIdleForDetailPreBlurPromote()) return@LaunchedEffect
-        IdleGpuPromoteGate.withLockYieldingFrame(
-            stillIdle = ::stillIdleForDetailPreBlurPromote,
-        ) {
-            detailPreBlurBundle.preBlur.promoteBakedLayerToHardwareBitmap(
-                density = density,
-                layoutDirection = detailLayoutDirection,
-            ) { captured -> captured.toPreUploadedHardwareOrSelf() }
+        snapshotFlow {
+            Triple(
+                heroOpenSettledState.value && !isClosingState.value && !detailTopBreathingActiveState.value,
+                detailPreBlurBundle.preBlur.bakedLayerBakeTickState.intValue,
+                detailPreBlurBundle.preBlur.bakedLayerHardwarePromoted,
+            )
+        }.collectLatest { (eligible, _, promoted) ->
+            if (!eligible || promoted) return@collectLatest
+            delay(120L)
+            fun stillIdleForDetailPreBlurPromote(): Boolean =
+                heroOpenSettledState.value &&
+                    !isClosingState.value &&
+                    !isReaderOpen &&
+                    !showShelfSheet &&
+                    activeTagMenuTarget == null &&
+                    !detailTopBreathingActiveState.value &&
+                    !lazyListState.isScrollInProgress &&
+                    !detailPreBlurBundle.preBlur.bakedLayerHardwarePromoted
+            if (!stillIdleForDetailPreBlurPromote()) return@collectLatest
+            IdleGpuPromoteGate.withLockYieldingFrame(
+                stillIdle = ::stillIdleForDetailPreBlurPromote,
+            ) {
+                detailPreBlurBundle.preBlur.promoteBakedLayerToHardwareBitmap(
+                    density = density,
+                    layoutDirection = detailLayoutDirection,
+                ) { captured -> captured.toPreUploadedHardwareOrSelf() }
+            }
         }
     }
 
@@ -2108,7 +2115,8 @@ internal fun OnlineComicDetailFullScreenContent(
             .interactiveSwipeBack(
                 // Detach the full-screen pointer handler on commit or while system PredictiveBack
                 // owns the gesture so competing drag/rebound springs never fight over heroProgress.
-                enabled = !isClosing && !isReaderOpen && !showShelfSheet && !showOriginalWebOverlay && heroOpenSettled && activeBackGestureOwner != 1,
+                enabled = !isClosing && !isReaderOpen && !showShelfSheet && !showOriginalWebOverlay && activeBackGestureOwner != 1,
+                canStartPredicate = { heroOpenSettledState.value },
                 onDragStart = {
                     if (!isClosing && activeBackGestureOwner == 0) {
                         activeBackGestureOwner = 2
@@ -2536,17 +2544,35 @@ internal fun OnlineComicDetailFullScreenContent(
         // backdrop under the Back orb! Refresh pre-blur once Hero open settles, cover loads, or filter/seed changes.
         val activeDetailWaterfallFilter = readingStyle.activeWaterfallFilter(!isDark)
         val activeDetailTransitionStyle = readingStyle.activeWaterfallTransitionStyle(!isDark)
+        val initialDetailPreBlurSig = remember(launch.launchId) {
+            intArrayOf(
+                if (coverBmp != null) 1 else 0,
+                auraPrimary.hashCode(),
+                activeDetailWaterfallFilter.ordinal,
+                activeDetailTransitionStyle.ordinal,
+            )
+        }
         LaunchedEffect(
-            heroOpenSettled,
+            launch.launchId,
             coverBmp != null,
             auraPrimary,
             activeDetailWaterfallFilter,
             activeDetailTransitionStyle,
         ) {
-            if (heroOpenSettled) {
-                androidx.compose.runtime.withFrameNanos { }
-                detailPreBlurBundle.requestRefresh()
+            val changedSinceFrame0 = (if (coverBmp != null) 1 else 0) != initialDetailPreBlurSig[0] ||
+                auraPrimary.hashCode() != initialDetailPreBlurSig[1] ||
+                activeDetailWaterfallFilter.ordinal != initialDetailPreBlurSig[2] ||
+                activeDetailTransitionStyle.ordinal != initialDetailPreBlurSig[3]
+            if (!changedSinceFrame0) return@LaunchedEffect
+            if (!heroOpenSettledState.value || heroProgress.value < HeroMotionSpec.FULLY_EXPANDED_THRESHOLD) {
+                snapshotFlow {
+                    (heroOpenSettledState.value && heroProgress.value >= HeroMotionSpec.FULLY_EXPANDED_THRESHOLD) ||
+                        isClosingState.value
+                }.first { it }
             }
+            if (isClosingState.value) return@LaunchedEffect
+            androidx.compose.runtime.withFrameNanos { }
+            detailPreBlurBundle.requestRefresh()
         }
         val tagMenuBackdropActive = activeTagMenuTarget != null ||
             tagMenuPresenting ||
@@ -2568,11 +2594,14 @@ internal fun OnlineComicDetailFullScreenContent(
                 .subpageGlassSceneBackdrop(
                     bundle = detailPreBlurBundle,
                     topOnly = !showCollapsedBarTitle && !showShelfSheet && !tagMenuBackdropActive,
-                    topOnlyMinBakeIntervalMs = if (detailTopBreathingActive) 84L else 28L,
+                    topOnlyMinBakeIntervalMsProvider = { if (detailTopBreathingActiveState.value) 84L else 28L },
                     fullFrameBakeProvider = { showShelfSheet || tagMenuBackdropActive },
                     useHeroPatchFreeze = false,
                     recordBackingColor = canvasBg,
+                    contentDrawsOpaqueBacking = true,
                     recordAndBakeEnabledProvider = {
+                        val heroOpenSettled = heroOpenSettledState.value &&
+                            heroProgress.value >= HeroMotionSpec.FULLY_EXPANDED_THRESHOLD
                         heroOpenSettled ||
                             !detailPreBlurBundle.preBlur.hasBaked ||
                             showShelfSheet ||
@@ -2639,7 +2668,7 @@ internal fun OnlineComicDetailFullScreenContent(
                     suppressCloseHeroFlight = suppressCloseHeroFlight,
                     isClosing = isClosing,
                     isReaderOpen = isReaderOpen,
-                    heroOpenSettled = heroOpenSettled,
+                    heroOpenSettledState = heroOpenSettledState,
                     heroProgress = heroProgress,
                     measuredTargetRectRef = measuredTargetRectRef,
                     readerHeroSlotAlpha = readerHeroSlotAlpha,

@@ -289,11 +289,6 @@ internal fun ReadingNowOnlineComicSearchFace(
                     transitionStyle = st.activeWaterfallTransitionStyle(pal.isLight),
                 )
             }
-            if (OnlineComicBlurredHeaderCache.get(nextKey) == null) {
-                scope.launch(Dispatchers.Default) {
-                    OnlineComicBlurredHeaderCache.getOrCreate(nextKey, prewarmBmp)
-                }
-            }
         }
         if (flipHost != null) {
             flipHost.launchRootOnlineDetail(

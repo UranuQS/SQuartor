@@ -271,6 +271,7 @@ internal fun computeSwipeBackCommitDecision(
  */
 internal fun Modifier.interactiveSwipeBack(
     enabled: Boolean,
+    canStartPredicate: () -> Boolean = { true },
     onDragStart: () -> Unit,
     onDragProgress: (Float) -> Unit,
     onDragEnd: (commit: Boolean, velocityXPxPerSec: Float, widthPx: Float) -> Unit,
@@ -278,6 +279,7 @@ internal fun Modifier.interactiveSwipeBack(
     if (!enabled) return@composed this
     val density = LocalDensity.current.density
     val latestEnabled by rememberUpdatedState(enabled)
+    val latestCanStart by rememberUpdatedState(canStartPredicate)
     val latestOnDragStart by rememberUpdatedState(onDragStart)
     val latestOnDragProgress by rememberUpdatedState(onDragProgress)
     val latestOnDragEnd by rememberUpdatedState(onDragEnd)
@@ -292,7 +294,7 @@ internal fun Modifier.interactiveSwipeBack(
                     requireUnconsumed = false,
                     pass = PointerEventPass.Main,
                 )
-                if (!latestEnabled) return@awaitEachGesture
+                if (!latestEnabled || !latestCanStart()) return@awaitEachGesture
                 val widthPx = size.width.toFloat()
                 if (widthPx <= 1f) return@awaitEachGesture
                 val downPos = down.position
@@ -326,7 +328,7 @@ internal fun Modifier.interactiveSwipeBack(
                         if (dx < -10f * density || (absDy > 22f * density && absDy > dx)) {
                             return@awaitEachGesture
                         }
-                        if (!latestEnabled) return@awaitEachGesture
+                        if (!latestEnabled || !latestCanStart()) return@awaitEachGesture
                         if (shouldLockInSwipeBack(downPos.x, dx, absDy, widthPx, density)) {
                             locked = true
                             val lockThresholdPx = 22f * density

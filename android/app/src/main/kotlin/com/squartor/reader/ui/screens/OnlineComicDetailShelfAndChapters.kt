@@ -136,7 +136,7 @@ internal fun OnlineComicChapterTile(
     isRead: Boolean,
     showTopDivider: Boolean,
     dividerColor: Color,
-    heroSettled: Boolean,
+    heroSettledProvider: () -> Boolean = { true },
     accentOnGlass: Color,
     textColorNormal: Color,
     tileActiveBg: Color,
@@ -158,7 +158,7 @@ internal fun OnlineComicChapterTile(
         modifier = modifier
             .height(48.dp)
             .onGloballyPositioned { coords ->
-                if (heroSettled && coords.isAttached) {
+                if (heroSettledProvider() && coords.isAttached) {
                     val bounds = coords.boundsInRoot()
                     onMeasuredBounds(resolvedChIdx, bounds)
                 }

@@ -7028,4 +7028,71 @@ class BugfixAndPerformanceRegressionPart3Test {
                 tocPanelSrc.contains("Modifier.animateItem("),
         )
     }
+
+    @Test
+    fun wave52_detailOpenPerfAndCloudStorageSubtitleFormattingHold() {
+        // 1. Cloud storage subtitle formatting: non-breaking spaces + omit 0-byte sub-categories so units never orphan-wrap
+        val reportNoFonts = com.squartor.reader.data.CloudStorageUsageReport(
+            supportsListing = true,
+            totalBytes = 495_766_732L,
+            booksBytes = 489_789_849L,
+            booksCount = 8,
+            coversBytes = 4_194_304L,
+            coversCount = 4,
+            fontsBytes = 0L,
+            fontsCount = 0,
+            orphanKeys = emptyList(),
+            orphanBytes = 0L,
+        )
+        val formattedNoFonts = com.squartor.reader.ui.screens.formatCloudStorageReportSubtitle(reportNoFonts)
+        assertTrue("Must contain non-breaking spaces before units", formattedNoFonts.contains("\u00A0MB"))
+        assertTrue("Must keep label and size together with NBSP", formattedNoFonts.contains("共\u00A0") && formattedNoFonts.contains("书籍\u00A0") && formattedNoFonts.contains("封面\u00A0"))
+        assertTrue("Must omit 0-byte fonts category", !formattedNoFonts.contains("字体"))
+
+        val reportWithFonts = reportNoFonts.copy(fontsBytes = 20_132_659L, fontsCount = 2)
+        val formattedWithFonts = com.squartor.reader.ui.screens.formatCloudStorageReportSubtitle(reportWithFonts)
+        assertTrue("Must keep fonts label and size together with NBSP", formattedWithFonts.contains("字体\u00A0") && formattedWithFonts.contains("\u00A0MB"))
+
+        val reportUnsupported = reportNoFonts.copy(supportsListing = false)
+        assertEquals(
+            "当前服务器不支持目录统计",
+            com.squartor.reader.ui.screens.formatCloudStorageReportSubtitle(reportUnsupported),
+        )
+
+        // 2. Detail open 144Hz zero-degradation perf invariants:
+        // - Single-pass blurred HardwareBitmap pre-bake in HardwareBitmapGpuBaker + WaterfallFixedCoverBackdrop
+        // - 1/6-res Nyquist-exact L3 background blur pyramid in MainReaderHeroTransitions
+        // - Zero-recomposition heroOpenSettledState + ObserverModifierNode semantics + single-pass subpage backdrop
+        // - Zero dead CPU OnlineComicBlurredHeaderCache.getOrCreate launches on tap
+        val root = java.io.File("src/main/kotlin/com/squartor/reader")
+        val bakerSrc = java.io.File(root, "ui/glass/HardwareBitmapGpuBaker.kt").readText()
+        val waterfallSrc = java.io.File(root, "ui/glass/WaterfallCoverBackdropEffect.kt").readText()
+        val heroTransSrc = java.io.File(root, "MainReaderHeroTransitions.kt").readText()
+        val detailPageSrc = java.io.File(root, "ui/screens/OnlineComicDetailPage.kt").readText()
+        val detailBodySrc = java.io.File(root, "ui/screens/OnlineComicDetailBodyAndOverlays.kt").readText()
+        val mainShellSrc = java.io.File(root, "MainAppShell.kt").readText()
+        assertTrue(
+            "HardwareBitmapGpuBaker must pre-bake 0.5x blurred HardwareBitmap independently from coverBitmap and release both ImageReaders",
+            bakerSrc.contains("SquartorDetailBlurBake") &&
+                bakerSrc.contains("AndroidRenderEffect.createChainEffect(dsBlurEff, dsStyleEffect)") &&
+                bakerSrc.contains("val blurredBitmap: ImageBitmap? = null") &&
+                waterfallSrc.contains("gpuHit.blurredBitmap?.takeIf { gpuHit.blurredBlurPxInt == blurPxInt }"),
+        )
+        assertTrue(
+            "MainReaderHeroTransitions must run 22dp L3 blur at 1/6 resolution and support idle L2/L3 pre-bake adoption",
+            heroTransSrc.contains("val heroUnifiedSharpL3Layer = rememberGraphicsLayer()") &&
+                heroTransSrc.contains("else -> 6f") &&
+                heroTransSrc.contains("val l3W = (wPx / 6).coerceAtLeast(1)") &&
+                heroTransSrc.contains("adoptedIdleL23Only"),
+        )
+        assertTrue(
+            "OnlineComicDetailPage & Body must isolate heroOpenSettledState via ObserverModifierNode and single-pass opaque backing",
+            detailPageSrc.contains("val heroOpenSettledState = remember(launch.launchId, launch.skipOpenHeroAnimation)") &&
+                detailPageSrc.contains("OnlineComicCoverAccentCache.peekOrSeed(summaryKey, null, coverBmp) == null") &&
+                detailPageSrc.contains("contentDrawsOpaqueBacking = true") &&
+                detailPageSrc.contains("canStartPredicate = { heroOpenSettledState.value }") &&
+                detailBodySrc.contains("ObserverModifierNode") &&
+                !mainShellSrc.contains("OnlineComicBlurredHeaderCache.getOrCreate"),
+        )
+    }
 }

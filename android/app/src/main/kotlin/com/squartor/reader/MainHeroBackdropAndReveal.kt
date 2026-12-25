@@ -480,25 +480,6 @@ internal fun MainReaderPrewarmEffects(
         }
         if (homeOnlineBlurTargets.isNotEmpty()) {
             delay(24L)
-            withContext(Dispatchers.Default) {
-                for (onlineBook in homeOnlineBlurTargets) {
-                    if (AppInteractionQuietGate.isInteractionBusy()) break
-                    val comicMeta = onlineBook.remoteComicMeta
-                    val novelMeta = onlineBook.remoteNovelMeta
-                    val prewarmKey = when {
-                        comicMeta != null -> "${comicMeta.sourceKey}::${comicMeta.comicId}"
-                        novelMeta != null -> "${novelMeta.sourceUrl}::${novelMeta.bookUrl}"
-                        else -> continue
-                    }
-                    if (com.squartor.reader.ui.screens.OnlineComicBlurredHeaderCache.get(prewarmKey) == null) {
-                        val bmp = CoverAssetCache.getRawCoverBitmap(onlineBook.id)
-                            ?: CoverAssetCache.getThumb(onlineBook.id)?.asAndroidBitmap()
-                        if (bmp != null && !bmp.isRecycled) {
-                            com.squartor.reader.ui.screens.OnlineComicBlurredHeaderCache.getOrCreate(prewarmKey, bmp)
-                        }
-                    }
-                }
-            }
             val (winWFloat, winHFloat) = resolveRootSizePx()
             val winWPx = winWFloat.roundToInt()
             val winHPx = winHFloat.roundToInt()
@@ -523,7 +504,7 @@ internal fun MainReaderPrewarmEffects(
                 val floorEndYPx = with(rootDensity) { backdropMetrics.floorEndYDp.toPx() }
                 val filterMode = glassReadingStyle.activeWaterfallFilter(palette.isLight)
                 val transitionStyle = glassReadingStyle.activeWaterfallTransitionStyle(palette.isLight)
-                for (onlineBook in homeOnlineBlurTargets.take(2)) {
+                for (onlineBook in homeOnlineBlurTargets.take(3)) {
                     if (AppInteractionQuietGate.isInteractionBusy()) break
                     val comicMeta = onlineBook.remoteComicMeta
                     val novelMeta = onlineBook.remoteNovelMeta

@@ -298,6 +298,8 @@ class HomeSearchFlipHost(
     internal val liveOnlineCoverCoords = java.util.HashMap<String, Pair<Any, androidx.compose.ui.layout.LayoutCoordinates>>()
     /** Zero-recomposition check for whether the underlying online comic feed is currently scrolling. */
     internal var isUnderlyingComicFeedScrolling: (() -> Boolean)? = null
+    /** Zero-recomposition visual signature of the active Online Browse feed (scroll/page/list identity) for idle L2/L3 blur pyramid invalidation. */
+    internal var onlineBrowseVisualSigProvider: (() -> Int)? = null
     internal var activeTabIndexProvider: (() -> Int)? = null
     internal var isTabPagerTransitioningProvider: (() -> Boolean)? = null
 

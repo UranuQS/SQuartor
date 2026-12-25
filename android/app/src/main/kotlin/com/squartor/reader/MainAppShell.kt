@@ -706,11 +706,6 @@ internal fun SQuartorRootApp(
                     if (initialBmp != null && !initialBmp.isRecycled) {
                         val prewarmKey = "${unifiedSummary.sourceKey}::${unifiedSummary.id}"
                         prewarmDetailBackdropOnTap(prewarmKey, book, initialBmp)
-                        if (com.squartor.reader.ui.screens.OnlineComicBlurredHeaderCache.get(prewarmKey) == null) {
-                            rootDetailLaunchScope.launch(kotlinx.coroutines.Dispatchers.Default) {
-                                com.squartor.reader.ui.screens.OnlineComicBlurredHeaderCache.getOrCreate(prewarmKey, initialBmp)
-                            }
-                        }
                     }
                     val statsChromeSnap = if (slotKind == com.squartor.reader.ui.glass.HeroLandingSlotKind.StatsPosterTile) {
                         host.pendingOpenDetailStatsChromeSnapshotState.value
@@ -774,11 +769,6 @@ internal fun SQuartorRootApp(
                     if (initialBmp != null && !initialBmp.isRecycled) {
                         val prewarmKey = "${onlineSummary.sourceKey}::${onlineSummary.id}"
                         prewarmDetailBackdropOnTap(prewarmKey, book, initialBmp)
-                        if (com.squartor.reader.ui.screens.OnlineComicBlurredHeaderCache.get(prewarmKey) == null) {
-                            rootDetailLaunchScope.launch(kotlinx.coroutines.Dispatchers.Default) {
-                                com.squartor.reader.ui.screens.OnlineComicBlurredHeaderCache.getOrCreate(prewarmKey, initialBmp)
-                            }
-                        }
                     }
                     val statsChromeSnap = if (slotKind == com.squartor.reader.ui.glass.HeroLandingSlotKind.StatsPosterTile) {
                         host.pendingOpenDetailStatsChromeSnapshotState.value
@@ -851,7 +841,6 @@ internal fun SQuartorRootApp(
             }
         }
     }
-    val detailPrewarmScope = androidx.compose.runtime.rememberCoroutineScope()
     androidx.compose.runtime.SideEffect {
         chromeState.homeSearchFlipHost.liveLibraryBooksState.value = books
         if (chromeState.homeSearchFlipHost.pendingChapterIndexByBookIdState.value != pendingChapterIndexByBookId) {
@@ -966,14 +955,6 @@ internal fun SQuartorRootApp(
                 .getInstance(context)
                 .getCachedCoverBitmap(summary.sourceKey, summary.cover)
                 ?: fallbackCover?.takeIf { !it.isRecycled }
-            if (cachedCover != null) {
-                val prewarmKey = "${summary.sourceKey}::${summary.id}"
-                if (com.squartor.reader.ui.screens.OnlineComicBlurredHeaderCache.get(prewarmKey) == null) {
-                    detailPrewarmScope.launch(kotlinx.coroutines.Dispatchers.Default) {
-                        com.squartor.reader.ui.screens.OnlineComicBlurredHeaderCache.getOrCreate(prewarmKey, cachedCover)
-                    }
-                }
-            }
             val effectiveCardRect = cardRect.takeIf { it.width >= 32f && it.height >= 32f }
             val effectiveOriginRect = coverRect.takeIf { it.width >= 16f && it.height >= 16f }
                 ?: effectiveCardRect
@@ -994,14 +975,6 @@ internal fun SQuartorRootApp(
                 .getInstance(context)
                 .getCachedCoverBitmap(novelSummary.sourceUrl, novelSummary.coverUrl)
                 ?: fallbackCover?.takeIf { !it.isRecycled }
-            if (cachedCover != null) {
-                val prewarmKey = "${unifiedSummary.sourceKey}::${unifiedSummary.id}"
-                if (com.squartor.reader.ui.screens.OnlineComicBlurredHeaderCache.get(prewarmKey) == null) {
-                    detailPrewarmScope.launch(kotlinx.coroutines.Dispatchers.Default) {
-                        com.squartor.reader.ui.screens.OnlineComicBlurredHeaderCache.getOrCreate(prewarmKey, cachedCover)
-                    }
-                }
-            }
             val effectiveCardRect = cardRect.takeIf { it.width >= 32f && it.height >= 32f }
             val effectiveOriginRect = coverRect.takeIf { it.width >= 16f && it.height >= 16f }
                 ?: effectiveCardRect

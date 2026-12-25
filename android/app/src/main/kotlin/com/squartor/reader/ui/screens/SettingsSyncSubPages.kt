@@ -750,16 +750,7 @@ internal fun CloudSyncSubPage(
                     storageReport != null -> "刷新云端空间占用"
                     else -> "统计云端空间占用"
                 }
-                val inspectSubtitle = when {
-                    storageReport == null -> null
-                    !storageReport.supportsListing -> "当前服务器不支持目录统计"
-                    else -> buildString {
-                        append("共 ${StorageStats.formatBytes(storageReport.totalBytes)}")
-                        append(" · 书籍 ${StorageStats.formatBytes(storageReport.booksBytes)}")
-                        append(" · 封面 ${StorageStats.formatBytes(storageReport.coversBytes)}")
-                        append(" · 字体 ${StorageStats.formatBytes(storageReport.fontsBytes)}")
-                    }
-                }
+                val inspectSubtitle = storageReport?.let { formatCloudStorageReportSubtitle(it) }
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -1432,4 +1423,18 @@ internal fun CloudSyncConfigBottomSheet(
             }
         }
     }
+}
+
+internal fun formatCloudStorageReportSubtitle(
+    report: com.squartor.reader.data.CloudStorageUsageReport,
+): String {
+    if (!report.supportsListing) return "当前服务器不支持目录统计"
+    fun fmtNbsp(bytes: Long): String = StorageStats.formatBytes(bytes).replace(' ', '\u00A0')
+    val parts = buildList {
+        add("共\u00A0${fmtNbsp(report.totalBytes)}")
+        if (report.booksBytes > 0L) add("书籍\u00A0${fmtNbsp(report.booksBytes)}")
+        if (report.coversBytes > 0L) add("封面\u00A0${fmtNbsp(report.coversBytes)}")
+        if (report.fontsBytes > 0L) add("字体\u00A0${fmtNbsp(report.fontsBytes)}")
+    }
+    return parts.joinToString(" · ")
 }

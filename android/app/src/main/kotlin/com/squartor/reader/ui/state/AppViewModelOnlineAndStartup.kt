@@ -223,18 +223,6 @@ internal fun AppViewModel.loadInitialStateImpl() {
                             isLight = initLight,
                         )
                     }
-                    // Pre-blur the top Hero online comic's Detail header right inside Stage 1 (~3ms off-thread)
-                    // so tapping the center Hero card immediately after Splash lifts hits a warm blurred header!
-                    val topOnlineMeta = heroTarget?.remoteComicMeta
-                    if (heroTarget != null && topOnlineMeta != null) {
-                        val prewarmKey = "${topOnlineMeta.sourceKey}::${topOnlineMeta.comicId}"
-                        if (com.squartor.reader.ui.screens.OnlineComicBlurredHeaderCache.get(prewarmKey) == null) {
-                            val bmp = CoverAssetCache.getRawCoverBitmap(heroTarget.id)
-                            if (bmp != null && !bmp.isRecycled) {
-                                com.squartor.reader.ui.screens.OnlineComicBlurredHeaderCache.getOrCreate(prewarmKey, bmp)
-                            }
-                        }
-                    }
                 }
             }
             _startupPrewarmReady.value = true
