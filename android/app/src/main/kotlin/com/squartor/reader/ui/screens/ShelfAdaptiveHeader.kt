@@ -651,9 +651,14 @@ internal fun ShelfAdaptiveHeaderBackdrop(
                 headerScrollState.readScrollYPx(safeCollapsePx) < safeCollapsePx * 0.98f
         }
     }
+    val shelfWaterfallMinIntervalNanos = if (RenderPerfLabState.waterfallLowFps24) {
+        42_000_000L
+    } else {
+        27_000_000L
+    }
     val shelfFlowSecondsState: FloatState = rememberAmbientFlowSeconds(
         isActiveState = effectiveFlowActiveState,
-        minFrameIntervalNanos = 27_000_000L,
+        minFrameIntervalNanos = shelfWaterfallMinIntervalNanos,
         ignoreShared = true,
     )
     val sharedTopChromeForFlow = com.squartor.reader.LocalSharedTopChromeHost.current

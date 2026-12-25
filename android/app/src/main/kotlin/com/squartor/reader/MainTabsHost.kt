@@ -113,6 +113,63 @@ internal suspend fun prewarmStatsTypographicCoversForBooks(
     }
 }
 
+internal const val TAB0_DYNAMIC_BITMAP_MAX_DRIFT_SEC = 4.0f
+
+/**
+ * Pure visual-content signature of [books] covering ONLY fields rendered on Tab 0 (Home), Tab 1
+ * (Shelf), and Tab 2 (Stats). Non-visual metadata hydration during Detail open (e.g. `synopsis`,
+ * `tags`, remote chapter-list expansion that leaves `currentChapterTitle` & `progress` unchanged)
+ * preserves the exact same signature so warm Tab 0/1/2 `HardwareBitmap` snapshots stay intact
+ * across `Detail Open -> Exit -> immediate Tab Switch`.
+ */
+internal fun computeBooksVisualSignature(books: List<BookEntry>): Int {
+    var h = books.size
+    for (i in books.indices) {
+        val b = books[i]
+        h = 31 * h + b.id.hashCode()
+        h = 31 * h + b.title.hashCode()
+        h = 31 * h + b.author.hashCode()
+        h = 31 * h + b.format.ordinal
+        h = 31 * h + (b.coverPath?.hashCode() ?: 0)
+        h = 31 * h + b.currentChapterIndex
+        h = 31 * h + (b.chapters.getOrNull(b.currentChapterIndex)?.title?.hashCode() ?: 0)
+        h = 31 * h + b.currentPage
+        h = 31 * h + b.pageCount
+        h = 31 * h + (b.progress * 1000.0).roundToInt()
+        h = 31 * h + (b.lastReadAtMillis?.hashCode() ?: 0)
+        h = 31 * h + (b.finishedAtMillis?.hashCode() ?: 0)
+        h = 31 * h + (b.shelfName?.hashCode() ?: 0)
+        h = 31 * h + b.extraShelfNames.hashCode()
+        h = 31 * h + (b.seriesOverride?.hashCode() ?: 0)
+        h = 31 * h + (b.seriesOrder ?: -1)
+        h = 31 * h + (if (b.isShelved) 1 else 0)
+        h = 31 * h + (if (b.isFavorite) 1 else 0)
+        h = 31 * h + (if (b.isCloudOnly) 1 else 0)
+        h = 31 * h + (b.remoteComicMeta?.sourceName?.hashCode() ?: 0)
+        h = 31 * h + (b.remoteNovelMeta?.sourceName?.hashCode() ?: 0)
+        h = 31 * h + b.bookmarks.hashCode()
+    }
+    return h
+}
+
+/**
+ * Decides whether Tab 0's already-promoted `HardwareBitmap` can be reused directly on a tab slide
+ * without forcing a Frame-0 offscreen re-record and 40-frame live `GraphicsLayer` RenderEffect
+ * replay. Sharp waterfall covers slide separately in `waterfallSlideLayer` (0.00px exact sync);
+ * `pageLayers[0]` only holds the heavily blurred (`16dp` + frost veil) Hero & Footprint cards.
+ */
+internal fun shouldReuseTab0HardwareBitmapForSlide(
+    isSearchFace: Boolean,
+    isDynamicWaterfall: Boolean,
+    curFlowSec: Float,
+    bitmapFlowSec: Float,
+    maxDriftSec: Float = TAB0_DYNAMIC_BITMAP_MAX_DRIFT_SEC,
+): Boolean {
+    if (isSearchFace || !isDynamicWaterfall) return true
+    if (bitmapFlowSec.isNaN() || curFlowSec.isNaN()) return false
+    return kotlin.math.abs(curFlowSec - bitmapFlowSec) <= maxDriftSec
+}
+
 @Composable
 internal fun MainTabLayerPrewarmEffects(
     isLight: Boolean,
@@ -484,15 +541,18 @@ internal fun MainTabLayerPrewarmEffects(
             if (blocked || tab !in 0..3) return@collectLatest
             val cache = tabLayerCaches[tab]
             val curLiveEpoch = tabEpochProviderRef[0](tab)
+            val allowSettledPromote = tab != 1 ||
+                com.squartor.reader.ui.glass.RenderPerfLabState.waterfallMode !=
+                com.squartor.reader.ui.glass.LabWaterfallMode.Dynamic
             val layerUpToDate = cache.hasRecorded &&
                 cache.recordedRevision == cache.dirtyRevision &&
                 cache.recordedEpoch == curLiveEpoch
-            if (layerUpToDate && (tab == 1 || cache.bitmap != null)) return@collectLatest
+            if (layerUpToDate && (!allowSettledPromote || cache.bitmap != null)) return@collectLatest
             val captureDelayMs = when {
                 !cache.hasRecorded && tab == 0 -> 240L
                 !cache.hasRecorded -> 260L
-                tab == 0 && cache.bitmap == null && stageVisualInteractionTickState.intValue == 0 -> 620L
-                else -> 1_600L
+                tab == 0 && cache.bitmap == null && stageVisualInteractionTickState.intValue == 0 -> 520L
+                else -> 480L
             }
             delay(captureDelayMs)
             AppInteractionQuietGate.awaitQuiet(
@@ -523,22 +583,24 @@ internal fun MainTabLayerPrewarmEffects(
                 } finally {
                     captureSnapshotTabTargetState.intValue = -1
                 }
-                if (tab == 0 || tab in 2..3) {
-                    delay(180L)
+                if (allowSettledPromote) {
+                    delay(140L)
                     promoteTabToHardwareBitmapIfIdle(tab)
                 }
-            } else if ((tab == 0 || tab in 2..3) && cache.bitmap == null) {
-                delay(180L)
+            } else if (allowSettledPromote && cache.bitmap == null) {
+                delay(140L)
                 promoteTabToHardwareBitmapIfIdle(tab)
             }
         }
     }
-    // Once settled OFF Tab 1 (`0/2/3`) for 220ms, Shelf's waterfall is paused at its exact final
-    // frame; promote `pageLayers[1]` to a static HardwareBitmap so the next `Home -> Shelf` entry
-    // blits ONE GPU texture (~0.12ms) with 0.00px landing jump! Keep it warm during idle dwells on
-    // Tab 1 (`onVisualStateChanged` already invalidates it on actual Shelf scrolls/mutations) so
-    // post-idle departures from Shelf never downgrade back to live GraphicsLayer RenderEffect passes.
-    LaunchedEffect(settledDisplayTabState) {
+    // Once settled OFF Tab 1 or Tab 0, the off-screen tab's waterfall is completely paused at its
+    // exact final frame; promote its recorded `pageLayer` to a static HardwareBitmap so re-entering
+    // Tab 1 (`0/2/3 -> 1`, `Detail Exit -> 1`) or Tab 0 (`1/2/3 -> 0`) blits ONE flat GPU texture
+    // (~0.12ms, 0 nested RenderEffect FBO flushes) with 0.00px landing jump!
+    // Key strictly on `readyForInitialPrewarm` so the coroutine restarts once startup finishes
+    // instead of capturing a permanently-false initial `readyForInitialPrewarm` value.
+    LaunchedEffect(settledDisplayTabState, readyForInitialPrewarm) {
+        if (!readyForInitialPrewarm) return@LaunchedEffect
         snapshotFlow {
             Triple(
                 settledDisplayTabState.intValue,
@@ -546,33 +608,37 @@ internal fun MainTabLayerPrewarmEffects(
                     overlayCoveringRootState.value ||
                     isThemeRevealingState.value ||
                     activeReaderBookIdState.value != null,
-                tabLayerCaches[1].recordedSignalState.intValue,
+                tabLayerCaches[0].recordedSignalState.intValue * 31 +
+                    tabLayerCaches[1].recordedSignalState.intValue,
             )
         }.collectLatest { (settledTab, blocked, _) ->
-            if (blocked) return@collectLatest
-            if (settledTab in listOf(0, 2, 3) && readyForInitialPrewarm) {
-                val shelfCache = tabLayerCaches[1]
-                val epoch = tabEpochProviderRef[0](1)
-                val needsPromote = shelfCache.hasRecorded &&
-                    shelfCache.recordedEpoch == epoch &&
-                    shelfCache.recordedRevision == shelfCache.dirtyRevision &&
-                    (shelfCache.bitmap == null ||
-                        shelfCache.bitmapEpoch != epoch ||
-                        shelfCache.bitmapRevision != shelfCache.dirtyRevision ||
-                        shelfCache.bitmapSize != shelfCache.recordedSize)
-                if (needsPromote) {
-                    delay(280L)
-                    AppInteractionQuietGate.awaitQuiet(
-                        extraReady = {
-                            (coldSplashPrebakeDoneState?.value != false) &&
-                                settledDisplayTabState.intValue != 1 &&
-                                !isTabPagerTransitioningState.value
-                        },
-                    )
-                    if (settledDisplayTabState.intValue != 1) {
-                        promoteTabToHardwareBitmapIfIdle(1)
-                    }
+            if (blocked || settledTab !in 0..3) return@collectLatest
+            val candidates = listOf(1, 0).filter { it != settledTab }
+            val anyNeedsPromote = candidates.any { t ->
+                val c = tabLayerCaches[t]
+                val epoch = tabEpochProviderRef[0](t)
+                c.hasRecorded &&
+                    c.recordedEpoch == epoch &&
+                    c.recordedRevision == c.dirtyRevision &&
+                    (c.bitmap == null ||
+                        c.bitmapEpoch != epoch ||
+                        c.bitmapRevision != c.dirtyRevision ||
+                        c.bitmapSize != c.recordedSize)
+            }
+            if (!anyNeedsPromote) return@collectLatest
+            delay(220L)
+            AppInteractionQuietGate.awaitQuiet(
+                extraReady = {
+                    (coldSplashPrebakeDoneState?.value != false) &&
+                        settledDisplayTabState.intValue == settledTab &&
+                        !isTabPagerTransitioningState.value
+                },
+            )
+            for (t in candidates) {
+                if (settledDisplayTabState.intValue != settledTab || isTabPagerTransitioningState.value) {
+                    break
                 }
+                promoteTabToHardwareBitmapIfIdle(t)
             }
         }
     }
@@ -802,16 +868,30 @@ internal fun MainTabsStageContent(
         )
     }
 
-    // Invalidate cached Tab 0 (Home stats card) & Tab 2 (Stats poster wall) bitmaps whenever
-    // reading stats, daily totals, or book snapshots change (deferring while pager is sliding or
-    // Hero/Series overlays are active so fast exit -> series close -> tab switch keeps warm GPU bitmaps!).
+    val booksVisualSig = remember(displayTabBooks) {
+        computeBooksVisualSignature(displayTabBooks)
+    }
+    val statsBooksVisualSig = remember(statsMergedBooks) {
+        computeBooksVisualSignature(statsMergedBooks)
+    }
+    val latestBooksVisualSig by rememberUpdatedState(booksVisualSig)
+    val latestStatsBooksVisualSig by rememberUpdatedState(statsBooksVisualSig)
+
+    // Invalidate cached Tab 0 (Home stats card) & Tab 2 (Stats poster wall) bitmaps ONLY when
+    // reading stats, daily totals, or visually-rendered book fields change (ignoring non-visual
+    // Detail metadata hydration like synopsis/tags/remote chapters so Detail Exit -> Tab Switch
+    // retains warm GPU bitmaps!).
     val statsInvalidationInitRef = remember { booleanArrayOf(false) }
     val pendingStatsCacheInvalidateState = remember { mutableStateOf(false) }
-    val isCacheInvalidationBusyState = remember {
+    val isCacheInvalidationBusyState = remember(hostHomeSearchFlipHost) {
         derivedStateOf {
             isTabPagerTransitioningState.value ||
                 retainedReaderBookIdState.value != null ||
-                shelfSeriesSheetRenderedState.value
+                shelfSeriesSheetRenderedState.value ||
+                hostHomeSearchFlipHost?.detailPageOverlayContentState?.value != null ||
+                hostHomeSearchFlipHost?.standaloneDetailLaunchState?.value != null ||
+                hostHomeSearchFlipHost?.detailHeroBookIdState?.value != null ||
+                hostHomeSearchFlipHost?.retiringDetailFlights?.isNotEmpty() == true
         }
     }
     LaunchedEffect(
@@ -820,8 +900,8 @@ internal fun MainTabsStageContent(
         todaySeconds,
         weekSeconds,
         monthSeconds,
-        displayTabBooks,
-        statsMergedBooks,
+        booksVisualSig,
+        statsBooksVisualSig,
     ) {
         if (!statsInvalidationInitRef[0]) {
             statsInvalidationInitRef[0] = true
@@ -1294,12 +1374,23 @@ internal fun MainTabsStageContent(
     val liveTabEpochProvider = remember(statsAdaptiveChromeHost) {
         { tab: Int ->
             val snapHash = when (tab) {
-                0 -> System.identityHashCode(tab0RenderState.value)
-                1 -> System.identityHashCode(tab1RenderState.value)
-                // Hash LIVE Tab 2 inputs directly (not the off-screen frozen `tab2RenderState.value`)
+                0 -> ((((((latestBooksVisualSig * 31 + (if (latestIsBooksLoading) 1 else 0)) * 31 +
+                    latestTodaySeconds) * 31 +
+                    latestWeekSeconds) * 31 +
+                    latestMonthSeconds) * 31 +
+                    latestWeekDailySeconds.hashCode()) * 31 +
+                    System.identityHashCode(latestStats)) * 31 +
+                    latestPalette.hashCode()
+                1 -> ((((latestBooksVisualSig * 31 + (if (latestIsBooksLoading) 1 else 0)) * 31 +
+                    latestRecentImportArrival.hashCode()) * 31 +
+                    System.identityHashCode(latestShelves)) * 31 +
+                    shelfEnterBatchTokenState.intValue) * 31 +
+                    latestPalette.hashCode()
+                // Hash LIVE Tab 2 visual inputs directly (not the off-screen frozen `tab2RenderState.value`)
                 // so `freezeTransitionEpochs` & `needsPrepareProvider` immediately detect background
-                // reading-stats/book updates before `activeTransitionToTabState` becomes 2.
-                2 -> ((System.identityHashCode(latestStatsBooks) * 31 +
+                // reading-stats/book updates before `activeTransitionToTabState` becomes 2 while ignoring
+                // non-visual Detail metadata refreshes.
+                2 -> ((latestStatsBooksVisualSig * 31 +
                     System.identityHashCode(latestDailyTotals)) * 31 +
                     System.identityHashCode(latestStats)) * 31 +
                     latestPalette.hashCode()

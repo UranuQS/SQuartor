@@ -1492,11 +1492,15 @@ internal fun SQuartorRootApp(
                             WindowInsets.statusBarsIgnoringVisibility.asPaddingValues().calculateTopPadding(),
                             WindowInsets.displayCutout.asPaddingValues().calculateTopPadding(),
                         )
+                        val displayTabBooksVisualSig = remember(displayTabBooks) {
+                            computeBooksVisualSignature(displayTabBooks)
+                        }
                         val commonRootPreBlurSig = ((((if (isLight) 1L else 0L) * 31L +
                             palette.primary.toArgb().toLong()) * 31L +
                             (sharedPreBlurFullResDp * 100f).roundToInt().toLong()) * 31L +
-                            System.identityHashCode(displayTabBooks).toLong()) * 31L +
+                            displayTabBooksVisualSig.toLong()) * 31L +
                             startupPreload.homeCoverBurstGen.toLong()
+                        val lastTab1StaticIdleRootSigRef = remember { longArrayOf(Long.MIN_VALUE) }
                         val isHeroBackdropFreezeActive = remember(heroState, chromeState, isTabPagerTransitioningState) {
                             {
                                 val detailHost = chromeState.homeSearchFlipHost
@@ -1594,6 +1598,79 @@ internal fun SQuartorRootApp(
                                     },
                                 ) {
                                     rootPreBlur.promoteTab0BottomToHardwareBitmap(
+                                        density = rootDensity,
+                                        layoutDirection = rootLayoutDirection,
+                                    ) { captured -> captured.toPreUploadedHardwareOrSelf() }
+                                }
+                            }
+                        }
+                        // Strictly idle-only HardwareBitmap promotion for Tab 1's dual-band `bakedLayer`
+                        // when waterfall is Static/Off: severs Android 16 HWUI's per-frame `378x414 x2`
+                        // BlurEffect cascade while the Ink Pet breathes at idle (instantly re-bakes live
+                        // on Frame 0 of any touch/scroll/shelf change).
+                        val isIdleForTab1StaticRootPromoteState = remember(
+                            heroState,
+                            chromeState,
+                            isTabPagerTransitioningState,
+                            settledDisplayTabState,
+                            isThemeRevealingState,
+                            readerFullyOpaqueState,
+                            shelfTransitionRunningState,
+                        ) {
+                            derivedStateOf {
+                                val isDynamicWf = com.squartor.reader.ui.glass.RenderPerfLabState.waterfallMode ==
+                                    com.squartor.reader.ui.glass.LabWaterfallMode.Dynamic
+                                !isDynamicWf &&
+                                    !isThemeRevealingState.value &&
+                                    !readerFullyOpaqueState.value &&
+                                    !isTabPagerTransitioningState.value &&
+                                    settledDisplayTabState.intValue == 1 &&
+                                    coldSplashPrebakeDoneState.value &&
+                                    !shelfTransitionRunningState.value &&
+                                    !chromeState.showAddBookMenuState.value &&
+                                    !chromeState.addPopoverPresentingState.value &&
+                                    !chromeState.shelfSeriesSheetOpenState.value &&
+                                    !chromeState.shelfSeriesSheetRenderedState.value &&
+                                    chromeState.popoverHostState.entries.isEmpty() &&
+                                    chromeState.popoverHostState.panelEntries.isEmpty() &&
+                                    !isHeroBackdropFreezeActive()
+                            }
+                        }
+                        LaunchedEffect(
+                            useSharedPreBlur,
+                            rootPreBlur,
+                            rootDensity,
+                            rootLayoutDirection,
+                        ) {
+                            if (!useSharedPreBlur) return@LaunchedEffect
+                            snapshotFlow {
+                                isIdleForTab1StaticRootPromoteState.value to rootPreBlur.bakedLayerBakeTickState.intValue
+                            }.collectLatest { (idle, _) ->
+                                if (!idle || !rootPreBlur.hasBaked || rootPreBlur.bakedLayerHardwarePromoted) {
+                                    return@collectLatest
+                                }
+                                kotlinx.coroutines.delay(260L)
+                                AppInteractionQuietGate.awaitQuiet(
+                                    extraReady = {
+                                        isIdleForTab1StaticRootPromoteState.value &&
+                                            rootPreBlur.hasBaked &&
+                                            !rootPreBlur.bakedLayerHardwarePromoted
+                                    },
+                                )
+                                if (!isIdleForTab1StaticRootPromoteState.value ||
+                                    !rootPreBlur.hasBaked ||
+                                    rootPreBlur.bakedLayerHardwarePromoted
+                                ) {
+                                    return@collectLatest
+                                }
+                                IdleGpuPromoteGate.withLockYieldingFrame(
+                                    stillIdle = {
+                                        isIdleForTab1StaticRootPromoteState.value &&
+                                            rootPreBlur.hasBaked &&
+                                            !rootPreBlur.bakedLayerHardwarePromoted
+                                    },
+                                ) {
+                                    rootPreBlur.promoteBakedLayerToHardwareBitmap(
                                         density = rootDensity,
                                         layoutDirection = rootLayoutDirection,
                                     ) { captured -> captured.toPreUploadedHardwareOrSelf() }
@@ -1904,9 +1981,42 @@ internal fun SQuartorRootApp(
                                             val dualBandsStatsFocusAnimating = !isTabTransitioning &&
                                                 settledDisplayTabState.intValue == 2 &&
                                                 chromeState.statsAdaptiveChromeHost.focusTransitionActiveState.value
+                                            val curTab1StaticIdleSig = (commonRootPreBlurSig * 31L +
+                                                shelfVisualVersionState.intValue.toLong()) * 31L +
+                                                stageVisualInteractionTickState.intValue.toLong()
+                                            val isTab1StaticIdleFrozenNow = !isTabTransitioning &&
+                                                settledDisplayTabState.intValue == 1 &&
+                                                com.squartor.reader.ui.glass.RenderPerfLabState.waterfallMode !=
+                                                    com.squartor.reader.ui.glass.LabWaterfallMode.Dynamic &&
+                                                !AppInteractionQuietGate.isInteractionBusy() &&
+                                                !shelfTransitionRunningState.value &&
+                                                !anyMiddleOverlayOpen &&
+                                                !heroPatchDirty &&
+                                                !modalOverlayBakeTracker.wasAnyMiddleOverlayOpen &&
+                                                !modalOverlayBakeTracker.wasSettingsSubPageActive &&
+                                                rootPreBlur.bakedLayerHardwarePromoted &&
+                                                lastTab1StaticIdleRootSigRef[0] == curTab1StaticIdleSig
+                                            val hasPendingDualBandsSettleRefresh =
+                                                modalOverlayBakeTracker.wasAnyMiddleOverlayOpen ||
+                                                    modalOverlayBakeTracker.wasSettingsSubPageActive ||
+                                                    modalOverlayBakeTracker.wasStatsFlipping ||
+                                                    modalOverlayBakeTracker.wasStatsFocusAnimating ||
+                                                    modalOverlayBakeTracker.wasHomeFlipping ||
+                                                    stageVisualInteractionTickState.intValue != lastBakedStageRefreshTickRef[0]
                                             val dualBandsMinIntervalMs = when {
+                                                isTab1StaticIdleFrozenNow -> 60_000L
                                                 isTabTransitioning -> 48L
                                                 dualBandsStatsFocusAnimating -> 32L
+                                                !isSettledTab0 &&
+                                                    !hasPendingDualBandsSettleRefresh &&
+                                                    !chromeState.settingsSubPageOpenState.value &&
+                                                    !(settledDisplayTabState.intValue == 2 && statsTransitionRunningState.value) -> {
+                                                    if (com.squartor.reader.ui.glass.RenderPerfLabState.throttlePreBlurDuringScroll) {
+                                                        52L
+                                                    } else {
+                                                        28L
+                                                    }
+                                                }
                                                 else -> 0L
                                             }
                                             val rootSizeNow = rootBackdropCoordsState.value?.takeIf { it.isAttached }?.size
@@ -2275,6 +2385,21 @@ internal fun SQuartorRootApp(
                                                             ) {
                                                                 rootPreBlur.requestGlassPaneRefresh()
                                                             }
+                                                            val curTab1StaticRootSig = (commonSig * 31L +
+                                                                shelfVisualVersionState.intValue.toLong()) * 31L +
+                                                                stageVisualInteractionTickState.intValue.toLong()
+                                                            val tab1StaticSigChanged = !isTabTransitioning &&
+                                                                settledDisplayTabState.intValue == 1 &&
+                                                                lastTab1StaticIdleRootSigRef[0] != curTab1StaticRootSig
+                                                            val isTab1StaticIdleNow = !isTabTransitioning &&
+                                                                settledDisplayTabState.intValue == 1 &&
+                                                                com.squartor.reader.ui.glass.RenderPerfLabState.waterfallMode !=
+                                                                    com.squartor.reader.ui.glass.LabWaterfallMode.Dynamic &&
+                                                                !AppInteractionQuietGate.isInteractionBusy() &&
+                                                                !shelfTransitionRunningState.value &&
+                                                                !tab1StaticSigChanged &&
+                                                                rootPreBlur.bakedLayerHardwarePromoted
+                                                            val dualBandsPrevBakeVer = rootPreBlur.bakeVersion
                                                             rootPreBlur.bakeDualBands(
                                                                 drawScope = this,
                                                                 sourceBackdrop = rootBackdrop,
@@ -2300,6 +2425,7 @@ internal fun SQuartorRootApp(
                                                                 skipBlurForFastSlide = false,
                                                                 minBakeIntervalMs = when {
                                                                     heroPatchDirty ||
+                                                                        tab1StaticSigChanged ||
                                                                         homeFlipJustCrossedMidpoint ||
                                                                         homeFlipJustSettled ||
                                                                         homeSearchFaceChanged ||
@@ -2307,6 +2433,7 @@ internal fun SQuartorRootApp(
                                                                         statsFocusJustSettled ||
                                                                         justExitedSettingsSubPage ||
                                                                         justClosedMiddleOverlay -> 0L
+                                                                    isTab1StaticIdleNow -> 60_000L
                                                                     homeFlipActive || isTabTransitioning -> 48L
                                                                     statsFlipActive || statsFocusAnimating -> 32L
                                                                     else -> if (com.squartor.reader.ui.glass.RenderPerfLabState.throttlePreBlurDuringScroll) {
@@ -2323,6 +2450,12 @@ internal fun SQuartorRootApp(
                                                                 heroPatchSignature = curHeroPatchSig,
                                                                 bottomBandOverlay = heroPatchOverlay,
                                                             )
+                                                            if (!isTabTransitioning &&
+                                                                settledDisplayTabState.intValue == 1 &&
+                                                                rootPreBlur.bakeVersion != dualBandsPrevBakeVer
+                                                            ) {
+                                                                lastTab1StaticIdleRootSigRef[0] = curTab1StaticRootSig
+                                                            }
                                                         }
                                                         else -> {
                                                             rootPreBlur.bakeFrom(

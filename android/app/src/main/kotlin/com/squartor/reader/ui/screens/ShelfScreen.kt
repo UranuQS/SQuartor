@@ -1,5 +1,6 @@
 package com.squartor.reader.ui.screens
 
+import com.squartor.reader.toPreUploadedHardwareOrSelf
 import com.squartor.reader.ui.icons.SquartorIcons
 import android.os.Build
 import android.util.LruCache
@@ -1704,6 +1705,52 @@ fun ShelfScreen(
                     if (!needShelfTop) shelfTopPreBlur.releaseOffscreen()
                 }
             }
+            val shelfLayoutDirection = androidx.compose.ui.platform.LocalLayoutDirection.current
+            LaunchedEffect(useShelfTopPreBlur, waterfallTopPreBlur, shelfDensity, shelfLayoutDirection) {
+                if (!useShelfTopPreBlur || shelfIsRobolectric) return@LaunchedEffect
+                snapshotFlow {
+                    val isStaticWf = com.squartor.reader.ui.glass.RenderPerfLabState.waterfallMode !=
+                        com.squartor.reader.ui.glass.LabWaterfallMode.Dynamic
+                    val idleStatic = isStaticWf &&
+                        resolvedIsSettledActiveTabState.value &&
+                        !resolvedIsReaderOverlayActiveState.value &&
+                        headerScrollState.readScrollYPx(collapseDistancePx) <= 1f &&
+                        searchExpandAnim.value <= 0.004f
+                    idleStatic to waterfallTopPreBlur.bakedLayerBakeTickState.intValue
+                }.collectLatest { (idleStatic, _) ->
+                    if (!idleStatic || !waterfallTopPreBlur.hasBaked || waterfallTopPreBlur.bakedLayerHardwarePromoted) {
+                        return@collectLatest
+                    }
+                    delay(240L)
+                    com.squartor.reader.AppInteractionQuietGate.awaitQuiet(
+                        extraReady = {
+                            com.squartor.reader.ui.glass.RenderPerfLabState.waterfallMode !=
+                                com.squartor.reader.ui.glass.LabWaterfallMode.Dynamic &&
+                                resolvedIsSettledActiveTabState.value &&
+                                !resolvedIsReaderOverlayActiveState.value &&
+                                waterfallTopPreBlur.hasBaked &&
+                                !waterfallTopPreBlur.bakedLayerHardwarePromoted
+                        },
+                    )
+                    com.squartor.reader.IdleGpuPromoteGate.withLockYieldingFrame(
+                        stillIdle = {
+                            com.squartor.reader.ui.glass.RenderPerfLabState.waterfallMode !=
+                                com.squartor.reader.ui.glass.LabWaterfallMode.Dynamic &&
+                                resolvedIsSettledActiveTabState.value &&
+                                !resolvedIsReaderOverlayActiveState.value &&
+                                waterfallTopPreBlur.hasBaked &&
+                                !waterfallTopPreBlur.bakedLayerHardwarePromoted
+                        },
+                    ) {
+                        waterfallTopPreBlur.promoteBakedLayerToHardwareBitmap(
+                            density = shelfDensity,
+                            layoutDirection = shelfLayoutDirection,
+                        ) { captured ->
+                            captured.toPreUploadedHardwareOrSelf()
+                        }
+                    }
+                }
+            }
             DisposableEffect(shelfTopPreBlur, waterfallTopPreBlur) {
                 onDispose {
                     shelfTopPreBlur.releaseOffscreen()
@@ -1991,6 +2038,8 @@ fun ShelfScreen(
                                     effectiveStraddleFlightFromBottomActive ||
                                     !waterfallTopPreBlur.hasBaked
                                 val isScrollingNow = scrollPxNow > 1f
+                                val isStaticShelfWf = com.squartor.reader.ui.glass.RenderPerfLabState.waterfallMode !=
+                                    com.squartor.reader.ui.glass.LabWaterfallMode.Dynamic
                                 waterfallTopPreBlur.bakeTopRegion(
                                     drawScope = this,
                                     sourceBackdrop = waterfallVitroBackdrop,
@@ -2002,6 +2051,7 @@ fun ShelfScreen(
                                         forceImmediate -> 0L
                                         isScrollingNow -> 16L
                                         shelfFilterSlidingRef[0] -> 32L
+                                        isStaticShelfWf -> 60_000L
                                         else -> 84L
                                     },
                                     contentSignature = wfSig,

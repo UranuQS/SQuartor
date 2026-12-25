@@ -83,6 +83,26 @@ private class InkPetPathScratch {
  * - Press-and-hold tactile liquid squish, tap for cheeky `:3` smug smirk or ballistic ink splatter burst
  * - Reacts physically to bookshelf scrolling inertia and Mini-Dock tab switches; dozes into a sleepy puddle on idle
  */
+/**
+ * Computes the quiet-idle tick interval for [ShelfMiniDockInkPet]:
+ * - Dynamic waterfall: phase-locks 1:1 to `ShelfAdaptiveHeader`'s waterfall cadence (`42ms` @ 24fps
+ *   when `waterfallLowFps24` is enabled, `27ms` @ 37fps otherwise) to eliminate out-of-phase double
+ *   redraws on Tab 1 idle.
+ * - Static / Off waterfall: breathes gently at `50ms` (~20fps) while awake idle and `80ms` (~12.5fps)
+ *   while dozing (`Sleepy`), while any touch, poke, scroll, blink, or fling still wakes at 144Hz.
+ */
+internal fun computeInkPetQuietIdleIntervalNanos(
+    waterfallMode: com.squartor.reader.ui.glass.LabWaterfallMode,
+    waterfallLowFps24: Boolean,
+    isSleepy: Boolean,
+): Long = when (waterfallMode) {
+    com.squartor.reader.ui.glass.LabWaterfallMode.Dynamic ->
+        if (waterfallLowFps24) 42_000_000L else 27_000_000L
+    com.squartor.reader.ui.glass.LabWaterfallMode.Static,
+    com.squartor.reader.ui.glass.LabWaterfallMode.Off,
+    -> if (isSleepy) 80_000_000L else 50_000_000L
+}
+
 @Composable
 internal fun ShelfMiniDockInkPet(
     isLight: Boolean,
@@ -177,7 +197,7 @@ internal fun ShelfMiniDockInkPet(
                     var lastStepBucket = Long.MIN_VALUE
                     var lastObservedScrollY = Float.NaN
                     while (isActive) {
-                        var sleptForQuietIdle = false
+                        var sleepAfterFrameMs = 0L
                         withFrameNanos { nowNanos ->
                             val scrollNow = scrollYPxProvider?.invoke() ?: 0f
                             val scrollMoved = !lastObservedScrollY.isNaN() && abs(scrollNow - lastObservedScrollY) > 0.25f
@@ -187,22 +207,24 @@ internal fun ShelfMiniDockInkPet(
                                 gazeState?.isPressed != true &&
                                 !rig.isPressedDirectly &&
                                 !rig.flingLandingArmed &&
-                                rig.timeSinceTouchSec >= 1.5f &&
-                                rig.idleQuietSec >= 1.2f &&
+                                rig.timeSinceTouchSec >= 0.75f &&
+                                rig.idleQuietSec >= 0.75f &&
                                 rig.blinkPhaseSec < 0f &&
                                 abs(rig.dockVelDpPerSec) <= 1f &&
                                 abs(rig.slimeDropYSpring.velocity) <= 0.5f &&
                                 abs(rig.squashSpring.velocity) <= 0.05f &&
                                 (rig.mood == InkPetMood.Idle || rig.mood == InkPetMood.Sleepy)
-                            // At quiet idle (gentle breathing/dozing), phase-lock ticks to the same
-                            // 27ms vsync bucket as ShelfAdaptiveHeader's waterfall clock (~36Hz) and
-                            // sleep between ticks instead of hammering Choreographer at 144Hz;
-                            // any touch, scroll, blink, poke, or fling wakes immediately.
-                            val curBucket = nowNanos / 27_000_000L
+                            val intervalNanos = computeInkPetQuietIdleIntervalNanos(
+                                waterfallMode = com.squartor.reader.ui.glass.RenderPerfLabState.waterfallMode,
+                                waterfallLowFps24 = com.squartor.reader.ui.glass.RenderPerfLabState.waterfallLowFps24,
+                                isSleepy = rig.mood == InkPetMood.Sleepy,
+                            )
+                            val idleSleepMs = ((intervalNanos / 1_000_000L) - 8L).coerceAtLeast(16L)
+                            val curBucket = nowNanos / intervalNanos
                             if (quietIdle &&
-                                (curBucket == lastStepBucket || (nowNanos - lastStepNanos) < 13_500_000L)
+                                (curBucket == lastStepBucket || (nowNanos - lastStepNanos) < (intervalNanos / 2L))
                             ) {
-                                sleptForQuietIdle = true
+                                sleepAfterFrameMs = idleSleepMs
                                 return@withFrameNanos
                             }
                             val dtSec = if (lastStepNanos == 0L) {
@@ -231,11 +253,11 @@ internal fun ShelfMiniDockInkPet(
                             )
                             frameTick.longValue = nowNanos
                             if (quietIdle) {
-                                sleptForQuietIdle = true
+                                sleepAfterFrameMs = idleSleepMs
                             }
                         }
-                        if (sleptForQuietIdle) {
-                            kotlinx.coroutines.delay(18L)
+                        if (sleepAfterFrameMs > 0L) {
+                            kotlinx.coroutines.delay(sleepAfterFrameMs)
                         }
                     }
                 }

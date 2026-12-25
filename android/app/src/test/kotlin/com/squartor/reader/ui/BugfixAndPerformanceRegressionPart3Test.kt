@@ -3743,7 +3743,8 @@ class BugfixAndPerformanceRegressionPart3Test {
                 popoverSrc.contains("val useLowResMix = useDownsampledThickBlur &&") &&
                 popoverSrc.contains("sd < (uShadow.x * 4.5 + abs(uShadow.y) + 4.0)") &&
                 morphHostSrc.contains("sheetContentFreezeLayer.compositingStrategy = LayerCompositingStrategy.Offscreen") &&
-                inkPetSrc.contains("val curBucket = nowNanos / 27_000_000L"),
+                inkPetSrc.contains("val curBucket = nowNanos / intervalNanos") &&
+                inkPetSrc.contains("computeInkPetQuietIdleIntervalNanos("),
         )
 
         // 3. ShelfScreen must NOT force unthrottled 0ms pre-blur during tab transitions or hidden state
@@ -5014,7 +5015,8 @@ class BugfixAndPerformanceRegressionPart3Test {
             shelfHeaderSrc.contains("tab1WaterfallFlowSecProvider = { shelfFlowSecondsState.floatValue }") &&
                 tabsHostSrc.contains("tabLayerCaches[1].recordedFlowSec = sharedTopChromeForTab1Flow") &&
                 tabsHostSrc.contains("cache.bitmapFlowSec = expectedFlowSec") &&
-                chromeHostSrc.contains("val tab1FlowDrifted = tab1Cache.recordedFlowSec.isNaN()"),
+                chromeHostSrc.contains("val tab1FlowDrifted = isDynamicShelfWf &&") &&
+                chromeHostSrc.contains("tab1Cache.recordedFlowSec.isNaN()"),
         )
     }
 
@@ -6246,7 +6248,7 @@ class BugfixAndPerformanceRegressionPart3Test {
         )
         assertTrue(
             "MainTabsHost liveTabEpochProvider must hash live Tab 2 state inputs directly",
-            tabsHostSrc.contains("System.identityHashCode(latestStatsBooks)") &&
+            tabsHostSrc.contains("latestStatsBooksVisualSig") &&
                 tabsHostSrc.contains("System.identityHashCode(latestDailyTotals)") &&
                 tabsHostSrc.contains("System.identityHashCode(latestStats)"),
         )
@@ -7260,6 +7262,156 @@ class BugfixAndPerformanceRegressionPart3Test {
                 chromeHostSrc.contains("com.squartor.reader.ui.glass.RenderPerfLabState.waterfallLowFps24") &&
                 readerSrc.contains("com.squartor.reader.ui.glass.RenderPerfLabState.deferReaderHudInitUntilSettled") &&
                 readerSrc.contains("if (readerHudMountReady)"),
+        )
+    }
+
+    @Test
+    fun wave57_tab0Tab1HardwareBitmapReuseVisualSignatureAndInkPetCadence() {
+        // 1. Visual-content signature ignores non-visual Detail hydration (synopsis/tags/future chapters)
+        //    while detecting real visual updates (title, cover, progress, currentChapterTitle, bookmarks).
+        val baseBook = com.squartor.reader.model.BookEntry(
+            id = "web-novel-1",
+            title = "我成为了魔教圣女",
+            author = "作者A",
+            format = com.squartor.reader.model.BookFormat.webNovel,
+            bookDir = "/tmp/book1",
+            sourcePath = "/tmp/book1/novel.json",
+            importedAtMillis = 1000L,
+            chapters = listOf(
+                com.squartor.reader.model.ReaderChapter("1 第一章", "ch1", "/tmp/book1/ch1.txt"),
+                com.squartor.reader.model.ReaderChapter("2 第二章", "ch2", "/tmp/book1/ch2.txt"),
+            ),
+            coverPath = "/tmp/book1/cover.jpg",
+            currentChapterIndex = 0,
+            progress = 0.06,
+            lastReadAtMillis = 5000L,
+            synopsis = "旧简介",
+            tags = listOf("奇幻"),
+        )
+        val nonVisualHydrated = baseBook.copy(
+            synopsis = "网络刷新后的完整长简介",
+            tags = listOf("奇幻", "百合", "连载中"),
+            chapters = baseBook.chapters + com.squartor.reader.model.ReaderChapter("3 新更新章节", "ch3", "/tmp/book1/ch3.txt"),
+            metaUpdatedAtMillis = 99999L,
+        )
+        assertEquals(
+            "Non-visual Detail hydration must keep Tab 0/1/2 visual signature unchanged",
+            com.squartor.reader.computeBooksVisualSignature(listOf(baseBook)),
+            com.squartor.reader.computeBooksVisualSignature(listOf(nonVisualHydrated)),
+        )
+        org.junit.Assert.assertNotEquals(
+            "Cover path change must invalidate Tab visual signature",
+            com.squartor.reader.computeBooksVisualSignature(listOf(baseBook)),
+            com.squartor.reader.computeBooksVisualSignature(listOf(baseBook.copy(coverPath = "/tmp/book1/cover_v2.jpg"))),
+        )
+        org.junit.Assert.assertNotEquals(
+            "Reading progress change must invalidate Tab visual signature",
+            com.squartor.reader.computeBooksVisualSignature(listOf(baseBook)),
+            com.squartor.reader.computeBooksVisualSignature(listOf(baseBook.copy(progress = 0.12))),
+        )
+        org.junit.Assert.assertNotEquals(
+            "Current chapter title change must invalidate Tab visual signature",
+            com.squartor.reader.computeBooksVisualSignature(listOf(baseBook)),
+            com.squartor.reader.computeBooksVisualSignature(
+                listOf(
+                    baseBook.copy(
+                        chapters = listOf(
+                            com.squartor.reader.model.ReaderChapter("1 第一章（修订）", "ch1", "/tmp/book1/ch1.txt"),
+                            com.squartor.reader.model.ReaderChapter("2 第二章", "ch2", "/tmp/book1/ch2.txt"),
+                        ),
+                    ),
+                ),
+            ),
+        )
+
+        // 2. Tab 0 warm HardwareBitmap slide reuse window
+        assertTrue(
+            com.squartor.reader.shouldReuseTab0HardwareBitmapForSlide(
+                isSearchFace = false,
+                isDynamicWaterfall = false,
+                curFlowSec = 100f,
+                bitmapFlowSec = Float.NaN,
+            ),
+        )
+        assertTrue(
+            com.squartor.reader.shouldReuseTab0HardwareBitmapForSlide(
+                isSearchFace = true,
+                isDynamicWaterfall = true,
+                curFlowSec = 100f,
+                bitmapFlowSec = 0f,
+            ),
+        )
+        assertTrue(
+            com.squartor.reader.shouldReuseTab0HardwareBitmapForSlide(
+                isSearchFace = false,
+                isDynamicWaterfall = true,
+                curFlowSec = 12.5f,
+                bitmapFlowSec = 9.0f,
+            ),
+        )
+        assertFalse(
+            com.squartor.reader.shouldReuseTab0HardwareBitmapForSlide(
+                isSearchFace = false,
+                isDynamicWaterfall = true,
+                curFlowSec = 20.0f,
+                bitmapFlowSec = 9.0f,
+            ),
+        )
+        assertFalse(
+            com.squartor.reader.shouldReuseTab0HardwareBitmapForSlide(
+                isSearchFace = false,
+                isDynamicWaterfall = true,
+                curFlowSec = 5.0f,
+                bitmapFlowSec = Float.NaN,
+            ),
+        )
+
+        // 3. InkPet quiet-idle cadence locks 1:1 to Shelf waterfall in Dynamic mode and slows in Static/Off
+        assertEquals(
+            42_000_000L,
+            com.squartor.reader.ui.screens.computeInkPetQuietIdleIntervalNanos(
+                waterfallMode = com.squartor.reader.ui.glass.LabWaterfallMode.Dynamic,
+                waterfallLowFps24 = true,
+                isSleepy = false,
+            ),
+        )
+        assertEquals(
+            27_000_000L,
+            com.squartor.reader.ui.screens.computeInkPetQuietIdleIntervalNanos(
+                waterfallMode = com.squartor.reader.ui.glass.LabWaterfallMode.Dynamic,
+                waterfallLowFps24 = false,
+                isSleepy = true,
+            ),
+        )
+        assertEquals(
+            50_000_000L,
+            com.squartor.reader.ui.screens.computeInkPetQuietIdleIntervalNanos(
+                waterfallMode = com.squartor.reader.ui.glass.LabWaterfallMode.Static,
+                waterfallLowFps24 = false,
+                isSleepy = false,
+            ),
+        )
+        assertEquals(
+            80_000_000L,
+            com.squartor.reader.ui.screens.computeInkPetQuietIdleIntervalNanos(
+                waterfallMode = com.squartor.reader.ui.glass.LabWaterfallMode.Off,
+                waterfallLowFps24 = false,
+                isSleepy = true,
+            ),
+        )
+
+        // 4. Source contract: MainTabsHost keys off-screen Tab 1/0 HardwareBitmap promoter on readyForInitialPrewarm
+        //    and ShelfAdaptiveHeader honors waterfallLowFps24.
+        val root = java.io.File("src/main/kotlin/com/squartor/reader")
+        val tabsHostSrc = java.io.File(root, "MainTabsHost.kt").readText()
+        val shelfHeaderSrc = java.io.File(root, "ui/screens/ShelfAdaptiveHeader.kt").readText()
+        assertTrue(
+            "MainTabsHost off-screen promoter must key on readyForInitialPrewarm to avoid permanent false closure",
+            tabsHostSrc.contains("LaunchedEffect(settledDisplayTabState, readyForInitialPrewarm)"),
+        )
+        assertTrue(
+            "ShelfAdaptiveHeader must honor RenderPerfLabState.waterfallLowFps24",
+            shelfHeaderSrc.contains("RenderPerfLabState.waterfallLowFps24"),
         )
     }
 }

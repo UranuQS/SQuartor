@@ -436,7 +436,16 @@ internal fun rememberMainWaterfallFlowAndTabTransitionDriver(
                         com.squartor.reader.ui.glass.RenderPerfLabState.waterfallMode ==
                             com.squartor.reader.ui.glass.LabWaterfallMode.Dynamic
                     val curPreBlurVer = waterfallSlideCache.preBlurBakeVersion
-                    val tab0FlowDrifted = !isSearchFaceNow && isDynamicWaterfall && (
+                    val tab0FaceMismatched = tab0Cache.recordedComicFace != isSearchFaceNow || tab0MidFlip
+                    val canReuseWarmTab0Bitmap = tab0Cache.bitmap != null &&
+                        !tab0FaceMismatched &&
+                        shouldReuseTab0HardwareBitmapForSlide(
+                            isSearchFace = isSearchFaceNow,
+                            isDynamicWaterfall = isDynamicWaterfall,
+                            curFlowSec = curFlow,
+                            bitmapFlowSec = tab0Cache.bitmapFlowSec,
+                        )
+                    val tab0FlowDrifted = !canReuseWarmTab0Bitmap && !isSearchFaceNow && isDynamicWaterfall && (
                         tab0Cache.recordedFlowSec.isNaN() ||
                             (curPreBlurVer > 0L && tab0Cache.recordedWaterfallBakeVersion != curPreBlurVer) ||
                             (curPreBlurVer <= 0L && abs(tab0Cache.recordedFlowSec - curFlow) > 0.02f) ||
@@ -446,7 +455,6 @@ internal fun rememberMainWaterfallFlowAndTabTransitionDriver(
                                     (curPreBlurVer <= 0L && abs(tab0Cache.bitmapFlowSec - curFlow) > 0.02f)
                                 ))
                         )
-                    val tab0FaceMismatched = tab0Cache.recordedComicFace != isSearchFaceNow || tab0MidFlip
                     if (!tab0Cache.hasRecorded || tab0FlowDrifted || tab0FaceMismatched) {
                         tab0Cache.dirtyRevision++
                         tab0Cache.bitmap = null
@@ -462,13 +470,18 @@ internal fun rememberMainWaterfallFlowAndTabTransitionDriver(
                     }
                 }
                 if (fromTab == 1 || toTab == 1) {
+                    val isDynamicShelfWf =
+                        com.squartor.reader.ui.glass.RenderPerfLabState.waterfallMode ==
+                            com.squartor.reader.ui.glass.LabWaterfallMode.Dynamic
                     val curShelfFlow = chromeState.sharedTopChromeHost.tab1WaterfallFlowSecProvider?.invoke()
                     if (curShelfFlow != null) {
                         val tab1Cache = tabLayerCaches[1]
-                        val tab1FlowDrifted = tab1Cache.recordedFlowSec.isNaN() ||
-                            abs(tab1Cache.recordedFlowSec - curShelfFlow) > 0.02f ||
-                            (tab1Cache.bitmap != null &&
-                                (tab1Cache.bitmapFlowSec.isNaN() || abs(tab1Cache.bitmapFlowSec - curShelfFlow) > 0.02f))
+                        val tab1FlowDrifted = isDynamicShelfWf && (
+                            tab1Cache.recordedFlowSec.isNaN() ||
+                                abs(tab1Cache.recordedFlowSec - curShelfFlow) > 0.02f ||
+                                (tab1Cache.bitmap != null &&
+                                    (tab1Cache.bitmapFlowSec.isNaN() || abs(tab1Cache.bitmapFlowSec - curShelfFlow) > 0.02f))
+                            )
                         if (!tab1Cache.hasRecorded || tab1FlowDrifted) {
                             tab1Cache.dirtyRevision++
                             tab1Cache.bitmap = null
