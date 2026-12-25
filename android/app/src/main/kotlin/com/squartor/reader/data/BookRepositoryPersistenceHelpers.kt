@@ -223,6 +223,7 @@ internal fun BookRepositoryPersistence.normalizePendingRemoteBookRecord(
 internal fun BookRepositoryPersistence.reconstructOnlineBookFromCloud(
     remote: JSONObject,
     booksRootDir: File?,
+    deletedBookmarkTombstones: Map<String, Long> = emptyMap(),
 ): BookEntry? {
     val format = BookFormat.fromName(remote.optString("format", ""))
     val comicMeta = RemoteComicMeta.fromJson(remote.optJSONObject("remoteComicMeta"))
@@ -246,7 +247,10 @@ internal fun BookRepositoryPersistence.reconstructOnlineBookFromCloud(
             for (i in 0 until bookmarksArr.length()) {
                 bookmarksArr.optJSONObject(i)?.let {
                     val bm = BookBookmark.fromJson(it)
-                    if (bm.id.isNotEmpty()) add(bm)
+                    val deletedAt = deletedBookmarkTombstones[bm.id]
+                    if (bm.id.isNotEmpty() && (deletedAt == null || deletedAt < bm.createdAtMillis)) {
+                        add(bm)
+                    }
                 }
             }
         }
@@ -340,6 +344,7 @@ internal fun BookRepositoryPersistence.reconstructOnlineBookFromCloud(
 internal fun BookRepositoryPersistence.reconstructCloudOnlyBookFromCloud(
     remote: JSONObject,
     booksRootDir: File?,
+    deletedBookmarkTombstones: Map<String, Long> = emptyMap(),
 ): BookEntry? {
     val format = BookFormat.fromName(remote.optString("format", ""))
     if (format == BookFormat.webComic || format == BookFormat.webNovel) return null
@@ -356,7 +361,10 @@ internal fun BookRepositoryPersistence.reconstructCloudOnlyBookFromCloud(
             for (i in 0 until bookmarksArr.length()) {
                 bookmarksArr.optJSONObject(i)?.let {
                     val bm = BookBookmark.fromJson(it)
-                    if (bm.id.isNotEmpty()) add(bm)
+                    val deletedAt = deletedBookmarkTombstones[bm.id]
+                    if (bm.id.isNotEmpty() && (deletedAt == null || deletedAt < bm.createdAtMillis)) {
+                        add(bm)
+                    }
                 }
             }
         }
@@ -442,6 +450,7 @@ internal fun BookRepositoryPersistence.mergeSingleBook(
     remote: JSONObject,
     isBackfillOrRestore: Boolean = false,
     booksRootDir: File? = null,
+    deletedBookmarkTombstones: Map<String, Long> = emptyMap(),
 ): Pair<BookEntry, Boolean> {
     val remoteLastReadMillis = if (remote.isNull("lastReadAt")) {
         null
@@ -481,23 +490,6 @@ internal fun BookRepositoryPersistence.mergeSingleBook(
         else -> remoteIsAhead
     }
 
-    val remoteBookmarksArr = remote.optJSONArray("bookmarks")
-    val bookmarksById = LinkedHashMap<String, BookBookmark>()
-    for (bm in book.bookmarks) {
-        if (bm.id.isNotEmpty()) bookmarksById[bm.id] = bm
-    }
-    if (remoteBookmarksArr != null) {
-        for (i in 0 until remoteBookmarksArr.length()) {
-            val bmObj = remoteBookmarksArr.optJSONObject(i) ?: continue
-            val bm = BookBookmark.fromJson(bmObj)
-            if (bm.id.isNotEmpty()) {
-                bookmarksById[bm.id] = bm
-            }
-        }
-    }
-    val mergedBookmarks = bookmarksById.values.sortedByDescending { it.createdAtMillis }
-    val bookmarkChanged = mergedBookmarks != book.bookmarks
-
     val remoteMetaUpdatedAtMillis = if (remote.isNull("metaUpdatedAt") || !remote.has("metaUpdatedAt")) {
         null
     } else {
@@ -510,6 +502,34 @@ internal fun BookRepositoryPersistence.mergeSingleBook(
         (remoteMetaUpdatedAtMillis == null || localMetaUpdatedAtMillis >= remoteMetaUpdatedAtMillis)
     val preferRemoteMeta = isBackfillOrRestore || remoteMetaNewer
     val allowRemoteOrgOverwrite = preferRemoteMeta || !localMetaNewer
+
+    val remoteBookmarksArr = remote.optJSONArray("bookmarks")
+    val bookmarksById = LinkedHashMap<String, BookBookmark>()
+    for (bm in book.bookmarks) {
+        if (bm.id.isEmpty()) continue
+        val deletedAt = deletedBookmarkTombstones[bm.id]
+        if (deletedAt != null && deletedAt >= bm.createdAtMillis) continue
+        bookmarksById[bm.id] = bm
+    }
+    if (remoteBookmarksArr != null) {
+        for (i in 0 until remoteBookmarksArr.length()) {
+            val bmObj = remoteBookmarksArr.optJSONObject(i) ?: continue
+            val bm = BookBookmark.fromJson(bmObj)
+            if (bm.id.isEmpty()) continue
+            val deletedAt = deletedBookmarkTombstones[bm.id]
+            if (deletedAt != null && deletedAt >= bm.createdAtMillis) continue
+            val existing = bookmarksById[bm.id]
+            if (existing == null ||
+                isBackfillOrRestore ||
+                remoteMetaNewer ||
+                (existing.customTitle == null && bm.customTitle != null)
+            ) {
+                bookmarksById[bm.id] = bm
+            }
+        }
+    }
+    val mergedBookmarks = bookmarksById.values.sortedByDescending { it.createdAtMillis }
+    val bookmarkChanged = mergedBookmarks != book.bookmarks
 
     val remoteShelf = remote.optString("shelfName").takeIf {
         it.isNotEmpty() && !remote.isNull("shelfName")

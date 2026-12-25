@@ -77,7 +77,10 @@
          - **漫画详情回发现页（`A2`）**：Janky `2.80% (3) → 0.93% (1)`，**`p50/90/95/99: 8/11/12/15ms → 5/7/7/9ms`**（锁满 144Hz！），峰值 `41.3ms → 11.6ms`（**-72%**），`Slow issue 3 → 0`。
          - **阅读器进出（`G1/G2`）与发现页回首页（`D2`）**：阅读器关窗 `Mid avg 16.9ms (gpu 9.5ms) → 10.6ms (gpu 5.6ms)`（**-37%**）、开窗 `p99 48ms → 29ms`；发现页回首页 `Janky 3.40% → 2.53%`、`p95/99: 23/30ms → 16/19ms`。
          - **逐帧画面验收**：首页进出详情、发现页进出漫画详情、阅读器 Hero 进出三套 36 帧 `ffmpeg` 拼图逐帧核查 **0 闪现 / 0 重影 / 0 黑帧 / 0 压暗**，`logcat` **0 崩溃 / 0 `VerifyError` / 0 `SquartorGpuBaker` 警告**。
-    - **提交与分支状态**：已按阶段提交至 `main`（含 `94af8e6`、`8c713bb`、`d5f6622` 与 Wave 53 提交）并执行 `git branch -f ai/gemini main` 对齐，未推送远端。
+    11. **Wave 54 标注双向同步删除墓碑与无封面阅读器 Hero 展开视觉根治（2026-12-25 · 全量 64 套件 / 689 单测全绿 / 0 Kotlin 警告，无缓存全量 R8 Release `24 MB` V2 `40298f47...` 已静默覆装 `MEIZU_20`）**：
+        - **阅读器删除标注后双向同步复活根治**（`BookRepository.kt` / `BookRepositoryPersistence.kt` / `BookRepositoryPersistenceHelpers.kt` / `AppViewModel.kt` / `AppViewModelAudioHandlers.kt` / `AppViewModelImportHandlers.kt` / `AppViewModelLibraryAndImport.kt` / `MainHeroTransitions.kt`）：引入独立持久化墓碑 `deleted_cloud_bookmarks_v1.json` 与云端字段 `deletedBookmarks`（180 天 TTL）及 `AppViewModel` 零竞态内存叠加层；`removeBookmarkImpl` / `addBookmarkImpl` / `renameBookmarkImpl` 覆盖书架书与未加架在线临时书、记录/清理墓碑并触发防抖自动同步与冷启回推；`mergeSingleBook` 与云端重建全链路按 `deletedAt >= bm.createdAtMillis` 过滤被删标注并修复本地 `customTitle` 重命名被旧云端覆盖的问题；`MainHeroTransitions` `onToggleBookmark` 改为按匹配到的 `existing.id` 精确删除。
+        - **无封面轻小说开阅读器 Hero 中段灰框滞留根治**（`MainHeroTransitions.kt` / `MainHeroCoverFlightState.kt`）：无封面书籍（`coverThumb == null && resolveLiveCoverBitmap() == null`）开启 `flushCardFillCoverOnOpen = true`，使排版封面随展开卡片全出血贴边放大并在阅读纸面完全不透明后（`tAvg = 0.12..0.42`）平滑溶入纸底，彻底消除文字淡出后空灰方框悬浮居中滞留等待章节加载；同步将 `HeroCoverFlightDisplayLayer` 内层 `BookCoverFrame` 置为 `clipToShape = false`，由外层动态圆角容器统一裁切避免放大导致圆角漏角。
+    - **提交与分支状态**：已按阶段提交至 `main`（含 `94af8e6`、`8c713bb`、`d5f6622`、`bfded20` 与 Wave 54 提交）并执行 `git branch -f ai/gemini main` 对齐，未推送远端。
 
 ## 2. 本轮已完成里程碑（2026-12-18–19）
 1. **Glasmio 液态玻璃物理与主/小 Dock 光学全面对齐 iOS 26**

@@ -619,30 +619,65 @@ internal fun AppViewModel.cycleAudiobookSpeechRateImpl() {
 }
 
 internal fun AppViewModel.addBookmarkImpl(bookId: String, bookmark: BookBookmark) {
+    var replacedBookmarks: List<BookBookmark> = emptyList()
     val nextBooks = synchronized(patchLock) {
         val currentBooks = consumePendingPatchesLocked(_books.value)
         val index = currentBooks.indexOfFirst { it.id == bookId }
-        if (index < 0) return
+        if (index < 0) return@synchronized null
         val stored = currentBooks[index]
-        val filtered = stored.bookmarks.filterNot {
+        val shouldReplace: (BookBookmark) -> Boolean = {
             it.id == bookmark.id ||
                 (it.chapterIndex == bookmark.chapterIndex && it.page == bookmark.page) ||
                 (bookmark.charOffset >= 0 && it.chapterIndex == bookmark.chapterIndex && it.charOffset == bookmark.charOffset)
         }
+        replacedBookmarks = stored.bookmarks.filter { shouldReplace(it) && it.id != bookmark.id }
+        val filtered = stored.bookmarks.filterNot(shouldReplace)
         val nextBookmarks = listOf(bookmark) + filtered
         val updatedBook = stored.copy(bookmarks = nextBookmarks)
         currentBooks.toMutableList().apply { this[index] = updatedBook }.also { _books.value = it }
     }
-    persistBooksAsync(nextBooks)
+    if (nextBooks != null) {
+        persistBooksAsync(nextBooks)
+        if (bookmark.id.isNotBlank()) clearLocalDeletedBookmarkTombstonesAsync(listOf(bookmark.id))
+        if (replacedBookmarks.isNotEmpty()) {
+            recordLocalDeletedBookmarkTombstonesAsync(replacedBookmarks, triggerSync = true)
+        } else {
+            markLocalCloudStateDirty()
+        }
+        return
+    }
+    val curTransient = _recentTransientBooks.value
+    val tIdx = curTransient.indexOfFirst { it.id == bookId }
+    if (tIdx >= 0) {
+        val stored = curTransient[tIdx]
+        val shouldReplace: (BookBookmark) -> Boolean = {
+            it.id == bookmark.id ||
+                (it.chapterIndex == bookmark.chapterIndex && it.page == bookmark.page) ||
+                (bookmark.charOffset >= 0 && it.chapterIndex == bookmark.chapterIndex && it.charOffset == bookmark.charOffset)
+        }
+        val replaced = stored.bookmarks.filter { shouldReplace(it) && it.id != bookmark.id }
+        val nextTransient = curTransient.toMutableList().apply {
+            this[tIdx] = stored.copy(bookmarks = listOf(bookmark) + stored.bookmarks.filterNot(shouldReplace))
+        }
+        _recentTransientBooks.value = nextTransient
+        persistRecentTransientBooks(nextTransient)
+        if (bookmark.id.isNotBlank()) clearLocalDeletedBookmarkTombstonesAsync(listOf(bookmark.id))
+        if (replaced.isNotEmpty()) {
+            recordLocalDeletedBookmarkTombstonesAsync(replaced, triggerSync = true)
+        } else {
+            markLocalCloudStateDirty()
+        }
+    }
 }
 
 internal fun AppViewModel.renameBookmarkImpl(bookId: String, bookmarkId: String, customTitle: String?) {
     if (bookId.isBlank() || bookmarkId.isBlank()) return
     val normalizedTitle = customTitle?.trim()?.takeIf { it.isNotEmpty() }
+    val now = System.currentTimeMillis()
     val nextBooks = synchronized(patchLock) {
         val currentBooks = consumePendingPatchesLocked(_books.value)
         val index = currentBooks.indexOfFirst { it.id == bookId }
-        if (index < 0) return
+        if (index < 0) return@synchronized null
         val stored = currentBooks[index]
         var changed = false
         val nextBookmarks = stored.bookmarks.map { bm ->
@@ -653,26 +688,72 @@ internal fun AppViewModel.renameBookmarkImpl(bookId: String, bookmarkId: String,
                 bm
             }
         }
-        if (!changed) return
-        val updatedBook = stored.copy(bookmarks = nextBookmarks)
+        if (!changed) return@synchronized null
+        val updatedBook = stored.copy(bookmarks = nextBookmarks, metaUpdatedAtMillis = now)
         currentBooks.toMutableList().apply { this[index] = updatedBook }.also { _books.value = it }
     }
-    persistBooksAsync(nextBooks)
+    if (nextBooks != null) {
+        persistBooksAsync(nextBooks)
+        markLocalCloudStateDirty()
+        return
+    }
+    val curTransient = _recentTransientBooks.value
+    val tIdx = curTransient.indexOfFirst { it.id == bookId }
+    if (tIdx >= 0) {
+        val stored = curTransient[tIdx]
+        var changed = false
+        val nextBookmarks = stored.bookmarks.map { bm ->
+            if (bm.id == bookmarkId && bm.customTitle != normalizedTitle) {
+                changed = true
+                bm.copy(customTitle = normalizedTitle)
+            } else {
+                bm
+            }
+        }
+        if (changed) {
+            val nextTransient = curTransient.toMutableList().apply {
+                this[tIdx] = stored.copy(bookmarks = nextBookmarks, metaUpdatedAtMillis = now)
+            }
+            _recentTransientBooks.value = nextTransient
+            persistRecentTransientBooks(nextTransient)
+            markLocalCloudStateDirty()
+        }
+    }
 }
 
 internal fun AppViewModel.removeBookmarkImpl(bookId: String, bookmarkId: String) {
     if (bookmarkId.isBlank()) return
+    var removedBookmarks: List<BookBookmark> = emptyList()
     val nextBooks = synchronized(patchLock) {
         val currentBooks = consumePendingPatchesLocked(_books.value)
         val index = currentBooks.indexOfFirst { it.id == bookId }
-        if (index < 0) return
+        if (index < 0) return@synchronized null
         val stored = currentBooks[index]
+        removedBookmarks = stored.bookmarks.filter { it.id == bookmarkId }
+        if (removedBookmarks.isEmpty()) return@synchronized null
         val nextBookmarks = stored.bookmarks.filterNot { it.id == bookmarkId }
-        if (nextBookmarks.size == stored.bookmarks.size) return
         val updatedBook = stored.copy(bookmarks = nextBookmarks)
         currentBooks.toMutableList().apply { this[index] = updatedBook }.also { _books.value = it }
     }
-    persistBooksAsync(nextBooks)
+    if (nextBooks != null) {
+        persistBooksAsync(nextBooks)
+        recordLocalDeletedBookmarkTombstonesAsync(removedBookmarks, triggerSync = true)
+        return
+    }
+    val curTransient = _recentTransientBooks.value
+    val tIdx = curTransient.indexOfFirst { it.id == bookId }
+    if (tIdx >= 0) {
+        val stored = curTransient[tIdx]
+        val removed = stored.bookmarks.filter { it.id == bookmarkId }
+        if (removed.isNotEmpty()) {
+            val nextTransient = curTransient.toMutableList().apply {
+                this[tIdx] = stored.copy(bookmarks = stored.bookmarks.filterNot { it.id == bookmarkId })
+            }
+            _recentTransientBooks.value = nextTransient
+            persistRecentTransientBooks(nextTransient)
+            recordLocalDeletedBookmarkTombstonesAsync(removed, triggerSync = true)
+        }
+    }
 }
 
 internal fun AppViewModel.loadBookAnnotationsImpl(bookId: String): List<ReaderAnnotation> {

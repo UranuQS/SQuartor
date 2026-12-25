@@ -374,6 +374,12 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
 
     internal val recentRemovedTombstonesClearedKeys = HashSet<String>()
 
+    internal val deletedBookmarkTombstonesOverlayLock = Any()
+
+    internal val deletedBookmarkTombstonesOverlay = LinkedHashMap<String, Long>()
+
+    internal val deletedBookmarkTombstonesClearedIds = HashSet<String>()
+
     internal var autoCloudSyncJob: Job? = null
 
     internal var misclickDwellCommitJob: Job? = null
@@ -1211,6 +1217,84 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             repository.clearRecentRemovedTombstones(restoredBooks)
             synchronized(recentRemovedTombstonesOverlayLock) {
                 recentRemovedTombstonesClearedKeys.removeAll(keys)
+            }
+        }
+    }
+
+    internal fun snapshotLocalDeletedBookmarkTombstones(): Map<String, Long> {
+        val merged = LinkedHashMap<String, Long>(repository.loadDeletedBookmarkTombstones())
+        synchronized(deletedBookmarkTombstonesOverlayLock) {
+            for (id in deletedBookmarkTombstonesClearedIds) {
+                merged.remove(id)
+            }
+            for ((id, ts) in deletedBookmarkTombstonesOverlay) {
+                val prev = merged[id] ?: 0L
+                if (ts > prev) {
+                    merged[id] = ts
+                }
+            }
+        }
+        return merged
+    }
+
+    internal fun recordLocalDeletedBookmarkTombstonesAsync(
+        removedBookmarks: List<BookBookmark>,
+        deletedAtMillis: Long = System.currentTimeMillis(),
+        triggerSync: Boolean = true,
+    ) {
+        val stamped = LinkedHashMap<String, Long>()
+        for (bm in removedBookmarks) {
+            val id = bm.id.trim()
+            if (id.isEmpty()) continue
+            val effectiveTs = maxOf(deletedAtMillis, bm.createdAtMillis + 1L)
+            val prev = stamped[id] ?: 0L
+            if (effectiveTs > prev) {
+                stamped[id] = effectiveTs
+            }
+        }
+        if (stamped.isNotEmpty()) {
+            synchronized(deletedBookmarkTombstonesOverlayLock) {
+                for ((id, ts) in stamped) {
+                    deletedBookmarkTombstonesClearedIds.remove(id)
+                    val prev = deletedBookmarkTombstonesOverlay[id] ?: 0L
+                    if (ts > prev) {
+                        deletedBookmarkTombstonesOverlay[id] = ts
+                    }
+                }
+            }
+            viewModelScope.launch(Dispatchers.IO) {
+                repository.recordDeletedBookmarkTombstones(removedBookmarks, deletedAtMillis)
+                synchronized(deletedBookmarkTombstonesOverlayLock) {
+                    for ((id, ts) in stamped) {
+                        if (deletedBookmarkTombstonesOverlay[id] == ts) {
+                            deletedBookmarkTombstonesOverlay.remove(id)
+                        }
+                    }
+                }
+                if (triggerSync) {
+                    hasUnsyncedCloudProgress = true
+                    scheduleSilentAutoCloudSyncImpl(delayMs = 1500L, minThrottleMs = 4_000L)
+                }
+            }
+        } else if (triggerSync) {
+            hasUnsyncedCloudProgress = true
+            scheduleSilentAutoCloudSyncImpl(delayMs = 1500L, minThrottleMs = 4_000L)
+        }
+    }
+
+    internal fun clearLocalDeletedBookmarkTombstonesAsync(bookmarkIds: Collection<String>) {
+        val cleanIds = bookmarkIds.map { it.trim() }.filter { it.isNotEmpty() }.toSet()
+        if (cleanIds.isEmpty()) return
+        synchronized(deletedBookmarkTombstonesOverlayLock) {
+            for (id in cleanIds) {
+                deletedBookmarkTombstonesOverlay.remove(id)
+                deletedBookmarkTombstonesClearedIds.add(id)
+            }
+        }
+        viewModelScope.launch(Dispatchers.IO) {
+            repository.clearDeletedBookmarkTombstones(cleanIds)
+            synchronized(deletedBookmarkTombstonesOverlayLock) {
+                deletedBookmarkTombstonesClearedIds.removeAll(cleanIds)
             }
         }
     }

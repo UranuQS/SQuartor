@@ -811,6 +811,7 @@ internal fun AppViewModel.autoDownloadFromCloudOnColdStartImpl() {
             val currentStats = synchronized(readingStatsLock) { _readingStats.value }
             val localTombstones = repository.loadDeletedBookTombstones()
             val localFontTombstones = repository.loadDeletedFontTombstones()
+            val localBookmarkTombstones = snapshotLocalDeletedBookmarkTombstones()
             val localRecentRemovedTombstones = snapshotLocalRecentRemovedTombstones(localBooks)
             val mergeResult = repository.mergeCloudSyncPayload(
                 payload = payload,
@@ -830,6 +831,7 @@ internal fun AppViewModel.autoDownloadFromCloudOnColdStartImpl() {
                 localRecentHiddenBeforeMillis = _recentHiddenBeforeMillis.value,
                 localFonts = _fonts.value,
                 localDeletedFontTombstones = localFontTombstones,
+                localDeletedBookmarkTombstones = localBookmarkTombstones,
             )
 
             if (mergeResult.veneraSourcesSnapshot != null) {
@@ -890,6 +892,8 @@ internal fun AppViewModel.autoDownloadFromCloudOnColdStartImpl() {
                     .maxOfOrNull { it.lastReadAtMillis ?: 0L } ?: 0L,
                 mergeResult.deletedBookTombstones.values.maxOrNull() ?: 0L,
                 mergeResult.deletedFontTombstones.values.maxOrNull() ?: 0L,
+                mergeResult.deletedBookmarkTombstones.values.maxOrNull() ?: 0L,
+                mergeResult.books.maxOfOrNull { b -> b.bookmarks.maxOfOrNull { it.createdAtMillis } ?: 0L } ?: 0L,
                 _fonts.value.maxOfOrNull { it.importedAtMillis } ?: 0L,
                 mergeResult.recentRemovedTombstones.values.maxOrNull() ?: 0L,
                 _recentHiddenBeforeMillis.value,
@@ -950,6 +954,7 @@ internal fun AppViewModel.autoDownloadFromCloudOnColdStartImpl() {
                         recentHiddenBeforeMillis = _recentHiddenBeforeMillis.value,
                         fonts = _fonts.value,
                         deletedFontTombstones = repository.loadDeletedFontTombstones(),
+                        deletedBookmarkTombstones = snapshotLocalDeletedBookmarkTombstones(),
                     )
                     true
                 }.getOrDefault(false)
@@ -1040,6 +1045,7 @@ internal fun AppViewModel.syncBidirectionalImpl() {
                     val currentStats = synchronized(readingStatsLock) { _readingStats.value }
                     val localTombstones = repository.loadDeletedBookTombstones()
                     val localFontTombstones = repository.loadDeletedFontTombstones()
+                    val localBookmarkTombstones = snapshotLocalDeletedBookmarkTombstones()
                     val localRecentRemovedTombstones = snapshotLocalRecentRemovedTombstones(localBooks)
                     val mergeResult = repository.mergeCloudSyncPayload(
                         payload = remotePayload,
@@ -1059,6 +1065,7 @@ internal fun AppViewModel.syncBidirectionalImpl() {
                         localRecentHiddenBeforeMillis = _recentHiddenBeforeMillis.value,
                         localFonts = _fonts.value,
                         localDeletedFontTombstones = localFontTombstones,
+                        localDeletedBookmarkTombstones = localBookmarkTombstones,
                     )
                     runCatching { veneraRepo?.importCloudSyncSnapshot(mergeResult.veneraSourcesSnapshot, overwriteExisting = false) }
                     runCatching { legadoRepo?.importCloudSyncSnapshot(mergeResult.legadoSourcesSnapshot, overwriteExisting = false) }
@@ -1160,6 +1167,7 @@ internal fun AppViewModel.syncBidirectionalImpl() {
                         recentHiddenBeforeMillis = _recentHiddenBeforeMillis.value,
                         fonts = _fonts.value,
                         deletedFontTombstones = repository.loadDeletedFontTombstones(),
+                        deletedBookmarkTombstones = snapshotLocalDeletedBookmarkTombstones(),
                         ifMatchEtag = effectiveIfMatchEtag,
                     )
                     completedUploadAtMillis = nowMs
@@ -1284,6 +1292,7 @@ internal fun AppViewModel.syncToCloudImpl() {
                 recentHiddenBeforeMillis = _recentHiddenBeforeMillis.value,
                 fonts = _fonts.value,
                 deletedFontTombstones = repository.loadDeletedFontTombstones(),
+                deletedBookmarkTombstones = snapshotLocalDeletedBookmarkTombstones(),
             )
             val updatedSettings = settings.copy(
                 enabled = true,
@@ -1393,6 +1402,7 @@ internal fun AppViewModel.scheduleSilentAutoCloudSyncImpl(
                     val currentStats = synchronized(readingStatsLock) { _readingStats.value }
                     val localTombstones = repository.loadDeletedBookTombstones()
                     val localFontTombstones = repository.loadDeletedFontTombstones()
+                    val localBookmarkTombstones = snapshotLocalDeletedBookmarkTombstones()
                     val localRecentRemovedTombstones = snapshotLocalRecentRemovedTombstones(localBooks)
                     val mergeResult = repository.mergeCloudSyncPayload(
                         payload = remotePayload,
@@ -1412,6 +1422,7 @@ internal fun AppViewModel.scheduleSilentAutoCloudSyncImpl(
                         localRecentHiddenBeforeMillis = _recentHiddenBeforeMillis.value,
                         localFonts = _fonts.value,
                         localDeletedFontTombstones = localFontTombstones,
+                        localDeletedBookmarkTombstones = localBookmarkTombstones,
                     )
                     runCatching { veneraRepo?.importCloudSyncSnapshot(mergeResult.veneraSourcesSnapshot, overwriteExisting = false) }
                     runCatching { legadoRepo?.importCloudSyncSnapshot(mergeResult.legadoSourcesSnapshot, overwriteExisting = false) }
@@ -1503,6 +1514,7 @@ internal fun AppViewModel.scheduleSilentAutoCloudSyncImpl(
                             recentHiddenBeforeMillis = _recentHiddenBeforeMillis.value,
                             fonts = _fonts.value,
                             deletedFontTombstones = repository.loadDeletedFontTombstones(),
+                            deletedBookmarkTombstones = snapshotLocalDeletedBookmarkTombstones(),
                             ifMatchEtag = effectiveIfMatchEtag,
                         )
                     }

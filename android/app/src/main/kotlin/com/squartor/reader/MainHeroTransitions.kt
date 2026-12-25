@@ -178,11 +178,11 @@ private fun rememberHeroReaderSessionCallbacks(
             },
             onToggleBookmark = { bm ->
                 val cur = latestReaderBook
-                val exists = cur.bookmarks.any {
+                val existing = cur.bookmarks.firstOrNull {
                     it.id == bm.id || (it.chapterIndex == bm.chapterIndex && it.page == bm.page)
                 }
-                if (exists) {
-                    viewModel.removeBookmark(cur.id, bm.id)
+                if (existing != null) {
+                    viewModel.removeBookmark(cur.id, existing.id)
                 } else {
                     viewModel.addBookmark(cur.id, bm)
                 }
@@ -917,6 +917,12 @@ internal fun MainReaderHeroOverlay(
                             // low-res thumbnail during the first half of expansion (`tAvg = 0.08..0.44`) into clean
                             // Reader paper + frosted skeleton — NEVER blowing up a 200px cover to 1080px blurry!
                             (1f - heroFlightSmoothstep01(((tAvgNow - 0.08f) / 0.36f).coerceIn(0f, 1f))).coerceIn(0f, 1f)
+                        } else if (coverThumb == null && resolveLiveCoverBitmap() == null) {
+                            // Coverless book (TypographicCoverPlaceholder): fill the expanding card edge-to-edge
+                            // while reader paper reaches full opacity (`tAvg = 0.00..0.12`), then dissolve smoothly
+                            // into solid reader paper (`tAvg = 0.12..0.42`) instead of lingering as a floating
+                            // blank grey placeholder box while async chapters load.
+                            (1f - heroFlightSmoothstep01(((tAvgNow - 0.12f) / 0.30f).coerceIn(0f, 1f))).coerceIn(0f, 1f)
                         } else {
                             computeNonSeamlessLoadingAwareCoverAlpha(
                                 closing = false,
@@ -1045,7 +1051,8 @@ internal fun MainReaderHeroOverlay(
                     showcaseCornerPx = showcaseCornerPx,
                     resolveLiveStartRect = resolveLiveStartRect,
                     resolveEffectiveStartCornerPx = resolveEffectiveStartCornerPx,
-                    flushCardFillCoverOnOpen = readerBook.format == com.squartor.reader.model.BookFormat.webComic,
+                    flushCardFillCoverOnOpen = readerBook.format == com.squartor.reader.model.BookFormat.webComic ||
+                        (coverThumb == null && resolveLiveCoverBitmap() == null),
                 )
             }
             val latestResolveCoverBoxState = rememberUpdatedState(resolveCoverBoxState)

@@ -37,6 +37,7 @@ internal fun AppViewModel.syncFromCloudImpl() {
             val currentStats = synchronized(readingStatsLock) { _readingStats.value }
             val localTombstones = repository.loadDeletedBookTombstones()
             val localFontTombstones = repository.loadDeletedFontTombstones()
+            val localBookmarkTombstones = snapshotLocalDeletedBookmarkTombstones()
             val localRecentRemovedTombstones = snapshotLocalRecentRemovedTombstones(localBooks)
             val mergeResult = repository.mergeCloudSyncPayload(
                 payload = payload,
@@ -53,6 +54,7 @@ internal fun AppViewModel.syncFromCloudImpl() {
                 localRecentHiddenBeforeMillis = _recentHiddenBeforeMillis.value,
                 localFonts = _fonts.value,
                 localDeletedFontTombstones = localFontTombstones,
+                localDeletedBookmarkTombstones = localBookmarkTombstones,
             )
 
             // 1. Restore comic & novel sources + configs + cookies BEFORE refreshing online book covers
@@ -237,6 +239,13 @@ internal suspend fun AppViewModel.applyMergedCloudSyncResultImpl(
     }
     if (mergeResult.deletedFontTombstonesChanged) {
         repository.saveDeletedFontTombstones(mergeResult.deletedFontTombstones)
+    }
+    if (mergeResult.deletedBookmarkTombstonesChanged) {
+        repository.saveDeletedBookmarkTombstones(mergeResult.deletedBookmarkTombstones)
+        synchronized(deletedBookmarkTombstonesOverlayLock) {
+            deletedBookmarkTombstonesOverlay.clear()
+            deletedBookmarkTombstonesClearedIds.clear()
+        }
     }
     if (mergeResult.fontsChanged && mergeResult.fonts != null) {
         _fonts.value = mergeResult.fonts

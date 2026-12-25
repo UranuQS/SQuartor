@@ -1098,4 +1098,113 @@ class S3CloudSyncBackendTest {
         assertFalse(objects.containsKey(staleOrphanCoverKey))
         assertFalse(objects.containsKey(staleOrphanFontKey))
     }
+
+    @Test
+    fun wave54_bookmarkDeletionTombstones_preventBidirectionalResurrectionAndPropagateCrossDevice() {
+        val now = System.currentTimeMillis()
+        val createdAt = now - 60_000L
+        val deletedAt = now - 10_000L
+        val bmKeep = com.squartor.reader.model.BookBookmark(
+            id = "bm_keep_1",
+            chapterIndex = 1,
+            page = 2,
+            pageCount = 10,
+            progress = 0.25,
+            createdAtMillis = createdAt,
+            snippet = "保留的标注",
+        )
+        val bmDeleted = com.squartor.reader.model.BookBookmark(
+            id = "bm_del_2",
+            chapterIndex = 3,
+            page = 4,
+            pageCount = 10,
+            progress = 0.45,
+            createdAtMillis = createdAt + 1_000L,
+            snippet = "被删掉的标注",
+        )
+        val remoteBook = BookEntry(
+            id = "book-bm-1",
+            title = "测试小说",
+            author = "作者",
+            format = BookFormat.epub,
+            bookDir = "",
+            sourcePath = "",
+            importedAtMillis = createdAt - 10_000L,
+            chapters = emptyList(),
+            lastReadAtMillis = createdAt + 2_000L,
+            metaUpdatedAtMillis = createdAt + 2_000L,
+            bookmarks = listOf(bmKeep, bmDeleted),
+        )
+        val remotePayload = BookRepositoryPersistence.buildCloudSyncPayload(
+            books = listOf(remoteBook),
+            shelves = emptyList(),
+            readingStats = emptyMap(),
+            nowMillis = createdAt + 5_000L,
+        )
+
+        // 1. Device A deletes `bmDeleted` locally and renames `bmKeep`, then runs bidirectional sync against stale cloud
+        val localRenamedKeep = bmKeep.copy(customTitle = "主线伏笔")
+        val localBookAfterDelete = remoteBook.copy(
+            metaUpdatedAtMillis = deletedAt,
+            bookmarks = listOf(localRenamedKeep),
+        )
+        val mergeOnDeviceA = BookRepositoryPersistence.mergeCloudSyncPayload(
+            payload = remotePayload,
+            localBooks = listOf(localBookAfterDelete),
+            localShelves = emptyList(),
+            localReadingStats = emptyMap(),
+            localDeletedBookmarkTombstones = mapOf(bmDeleted.id to deletedAt),
+        )
+        val mergedBookA = mergeOnDeviceA.books.single()
+        assertEquals(
+            "Deleted bookmark must NOT resurrect when merging older cloud snapshot",
+            listOf(bmKeep.id),
+            mergedBookA.bookmarks.map { it.id },
+        )
+        assertEquals(
+            "Local bookmark customTitle rename must NOT be overwritten by older remote snapshot",
+            "主线伏笔",
+            mergedBookA.bookmarks.single().customTitle,
+        )
+        assertEquals(deletedAt, mergeOnDeviceA.deletedBookmarkTombstones[bmDeleted.id])
+
+        // 2. Device A uploads merged payload -> Device B (still holding both bookmarks) merges and removes `bmDeleted`
+        val payloadFromA = BookRepositoryPersistence.buildCloudSyncPayload(
+            books = mergeOnDeviceA.books,
+            shelves = emptyList(),
+            readingStats = emptyMap(),
+            nowMillis = now,
+            deletedBookmarkTombstones = mergeOnDeviceA.deletedBookmarkTombstones,
+        )
+        val tombObj = payloadFromA.optJSONObject("deletedBookmarks")
+        assertTrue("Uploaded payload must carry deletedBookmarks tombstones", tombObj != null && tombObj.optLong(bmDeleted.id) == deletedAt)
+
+        val mergeOnDeviceB = BookRepositoryPersistence.mergeCloudSyncPayload(
+            payload = payloadFromA,
+            localBooks = listOf(remoteBook),
+            localShelves = emptyList(),
+            localReadingStats = emptyMap(),
+        )
+        assertTrue("Device B must mark booksChanged when remote tombstone deletes a local bookmark", mergeOnDeviceB.booksChanged)
+        val mergedBookB = mergeOnDeviceB.books.single()
+        assertEquals(listOf(bmKeep.id), mergedBookB.bookmarks.map { it.id })
+        assertEquals("主线伏笔", mergedBookB.bookmarks.single().customTitle)
+        assertEquals(deletedAt, mergeOnDeviceB.deletedBookmarkTombstones[bmDeleted.id])
+
+        // 3. Re-creating a bookmark with a newer timestamp clears the stale tombstone and survives merge
+        val recreatedBm = bmDeleted.copy(createdAtMillis = now + 5_000L, snippet = "重新标注")
+        val mergeAfterRecreate = BookRepositoryPersistence.mergeCloudSyncPayload(
+            payload = payloadFromA,
+            localBooks = listOf(localBookAfterDelete.copy(bookmarks = listOf(localRenamedKeep, recreatedBm))),
+            localShelves = emptyList(),
+            localReadingStats = emptyMap(),
+            localDeletedBookmarkTombstones = mergeOnDeviceA.deletedBookmarkTombstones,
+        )
+        val mergedAfterRecreate = mergeAfterRecreate.books.single()
+        assertEquals(setOf(bmKeep.id, bmDeleted.id), mergedAfterRecreate.bookmarks.map { it.id }.toSet())
+        assertFalse(
+            "Stale tombstone older than recreated bookmark must be cleared",
+            mergeAfterRecreate.deletedBookmarkTombstones.containsKey(bmDeleted.id),
+        )
+    }
 }

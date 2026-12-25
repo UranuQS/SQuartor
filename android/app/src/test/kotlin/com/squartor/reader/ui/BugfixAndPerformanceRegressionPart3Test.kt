@@ -7135,4 +7135,37 @@ class BugfixAndPerformanceRegressionPart3Test {
                 topBarSrc.contains("val veilBrush = remember(isLight, isStatsBack, palette.background, veilTotalPx)"),
         )
     }
+
+    @Test
+    fun wave54_bookmarkTombstonesWiringAndCoverlessHeroFlushDissolve() {
+        val root = java.io.File("src/main/kotlin/com/squartor/reader")
+        val heroTransitionsSrc = java.io.File(root, "MainHeroTransitions.kt").readText()
+        val heroCoverFlightStateSrc = java.io.File(root, "MainHeroCoverFlightState.kt").readText()
+        val audioHandlersSrc = java.io.File(root, "ui/state/AppViewModelAudioHandlers.kt").readText()
+        val libraryHandlersSrc = java.io.File(root, "ui/state/AppViewModelLibraryAndImport.kt").readText()
+
+        // 1. Coverless book Reader Hero open must fill the expanding card edge-to-edge, dissolve cleanly
+        //    over tAvg 0.12..0.42 after paper reaches full opacity, and disable inner BookCoverFrame clip
+        //    so scaled corner radii never expose corner crescents.
+        assertTrue(
+            "Coverless books must enable flushCardFillCoverOnOpen and smooth 0.12..0.42 paper crossfade in MainHeroTransitions",
+            heroTransitionsSrc.contains("flushCardFillCoverOnOpen = readerBook.format == com.squartor.reader.model.BookFormat.webComic ||") &&
+                heroTransitionsSrc.contains("(coverThumb == null && resolveLiveCoverBitmap() == null)") &&
+                heroTransitionsSrc.contains("} else if (coverThumb == null && resolveLiveCoverBitmap() == null) {") &&
+                heroTransitionsSrc.contains("((tAvgNow - 0.12f) / 0.30f).coerceIn(0f, 1f)"),
+        )
+        assertTrue(
+            "HeroCoverFlightDisplayLayer coverless BookCoverFrame must pass clipToShape = false",
+            heroCoverFlightStateSrc.contains("showPlaceholderBacking = true,\n                                clipToShape = false,"),
+        )
+
+        // 2. Bookmark deletion tombstones & existing.id toggle removal must be wired end-to-end
+        assertTrue(
+            "onToggleBookmark must delete existing.id and AppViewModel must record tombstones and pass them into cloud sync",
+            heroTransitionsSrc.contains("viewModel.removeBookmark(cur.id, existing.id)") &&
+                audioHandlersSrc.contains("recordLocalDeletedBookmarkTombstonesAsync") &&
+                audioHandlersSrc.contains("clearLocalDeletedBookmarkTombstonesAsync") &&
+                libraryHandlersSrc.contains("snapshotLocalDeletedBookmarkTombstones()"),
+        )
+    }
 }

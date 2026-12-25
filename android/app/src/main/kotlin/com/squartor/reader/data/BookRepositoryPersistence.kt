@@ -404,6 +404,7 @@ internal object BookRepositoryPersistence {
         recentHiddenBeforeMillis: Long = 0L,
         fonts: List<ImportedFont> = emptyList(),
         deletedFontTombstones: Map<String, Long> = emptyMap(),
+        deletedBookmarkTombstones: Map<String, Long> = emptyMap(),
     ): JSONObject {
         val payload = JSONObject()
         payload.put("schema", 2)
@@ -571,6 +572,15 @@ internal object BookRepositoryPersistence {
             }
             payload.put("deletedFonts", fontTombObj)
         }
+
+        val prunedBookmarkTombstones = pruneDeletedBookTombstones(deletedBookmarkTombstones, nowMillis)
+        if (prunedBookmarkTombstones.isNotEmpty()) {
+            val bmTombObj = JSONObject()
+            for ((k, ts) in prunedBookmarkTombstones) {
+                bmTombObj.put(k, ts)
+            }
+            payload.put("deletedBookmarks", bmTombObj)
+        }
         return payload
     }
 
@@ -593,7 +603,26 @@ internal object BookRepositoryPersistence {
         localRecentHiddenBeforeMillis: Long = 0L,
         localFonts: List<ImportedFont> = emptyList(),
         localDeletedFontTombstones: Map<String, Long> = emptyMap(),
+        localDeletedBookmarkTombstones: Map<String, Long> = emptyMap(),
     ): CloudSyncMergeResult {
+        val remoteBookmarkTombstones = LinkedHashMap<String, Long>()
+        payload.optJSONObject("deletedBookmarks")?.let { obj ->
+            val keys = obj.keys()
+            while (keys.hasNext()) {
+                val k = keys.next().trim()
+                val ts = obj.optLong(k, 0L)
+                if (k.isNotEmpty() && ts > 0L) {
+                    remoteBookmarkTombstones[k] = ts
+                }
+            }
+        }
+        val mergedBookmarkTombstones = LinkedHashMap<String, Long>(localDeletedBookmarkTombstones)
+        for ((k, ts) in remoteBookmarkTombstones) {
+            val existingTs = mergedBookmarkTombstones[k] ?: 0L
+            if (ts > existingTs) {
+                mergedBookmarkTombstones[k] = ts
+            }
+        }
         val remoteTombstones = LinkedHashMap<String, Long>()
         payload.optJSONObject("deletedBooks")?.let { obj ->
             val keys = obj.keys()
@@ -677,6 +706,7 @@ internal object BookRepositoryPersistence {
                         remote = remote,
                         isBackfillOrRestore = preferRemoteSettings,
                         booksRootDir = booksRootDirForOnline,
+                        deletedBookmarkTombstones = mergedBookmarkTombstones,
                     )
                     if (changed) booksChanged = true
                     if (mergedBook.cloudCoverKey != book.cloudCoverKey &&
@@ -696,7 +726,20 @@ internal object BookRepositoryPersistence {
                         }
                     }
                 } else {
-                    updatedBooks.add(book)
+                    if (mergedBookmarkTombstones.isNotEmpty() && book.bookmarks.isNotEmpty()) {
+                        val kept = book.bookmarks.filter { bm ->
+                            val delAt = mergedBookmarkTombstones[bm.id]
+                            delAt == null || delAt < bm.createdAtMillis
+                        }
+                        if (kept.size != book.bookmarks.size) {
+                            booksChanged = true
+                            updatedBooks.add(book.copy(bookmarks = kept))
+                        } else {
+                            updatedBooks.add(book)
+                        }
+                    } else {
+                        updatedBooks.add(book)
+                    }
                 }
             }
 
@@ -715,7 +758,11 @@ internal object BookRepositoryPersistence {
                 val remoteFormat = BookFormat.fromName(remote.optString("format", ""))
                 val isOnlineBook = remoteFormat == BookFormat.webComic || remoteFormat == BookFormat.webNovel
                 if (isOnlineBook) {
-                    val reconstructed = reconstructOnlineBookFromCloud(remote, booksRootDirForOnline)
+                    val reconstructed = reconstructOnlineBookFromCloud(
+                        remote = remote,
+                        booksRootDir = booksRootDirForOnline,
+                        deletedBookmarkTombstones = mergedBookmarkTombstones,
+                    )
                     if (reconstructed != null) {
                         updatedBooks.add(reconstructed)
                         addedOnlineBookIds.add(reconstructed.id)
@@ -740,7 +787,11 @@ internal object BookRepositoryPersistence {
                         }
                     }
                 } else {
-                    val reconstructedCloudBook = reconstructCloudOnlyBookFromCloud(remote, booksRootDirForOnline)
+                    val reconstructedCloudBook = reconstructCloudOnlyBookFromCloud(
+                        remote = remote,
+                        booksRootDir = booksRootDirForOnline,
+                        deletedBookmarkTombstones = mergedBookmarkTombstones,
+                    )
                     if (reconstructedCloudBook != null) {
                         updatedBooks.add(reconstructedCloudBook)
                         addedCloudOnlyBookIds.add(reconstructedCloudBook.id)
@@ -1133,7 +1184,8 @@ internal object BookRepositoryPersistence {
         val remoteTransientArr = payload.optJSONArray("recentTransientBooks")
         val shouldReconcileTransient = (remoteTransientArr != null && remoteTransientArr.length() > 0) ||
             mergedRecentRemoved.isNotEmpty() ||
-            mergedRecentHiddenBeforeMillis > 0L
+            mergedRecentHiddenBeforeMillis > 0L ||
+            mergedBookmarkTombstones.isNotEmpty()
         if (shouldReconcileTransient) {
             val byId = LinkedHashMap<String, BookEntry>()
             for (b in localRecentTransientBooks) {
@@ -1147,7 +1199,16 @@ internal object BookRepositoryPersistence {
                 ) {
                     continue
                 }
-                byId[b.id] = b
+                val filteredBook = if (mergedBookmarkTombstones.isNotEmpty() && b.bookmarks.isNotEmpty()) {
+                    val kept = b.bookmarks.filter { bm ->
+                        val delAt = mergedBookmarkTombstones[bm.id]
+                        delAt == null || delAt < bm.createdAtMillis
+                    }
+                    if (kept.size != b.bookmarks.size) b.copy(bookmarks = kept) else b
+                } else {
+                    b
+                }
+                byId[filteredBook.id] = filteredBook
             }
             if (remoteTransientArr != null && remoteTransientArr.length() > 0) {
                 for (i in 0 until remoteTransientArr.length()) {
@@ -1161,7 +1222,11 @@ internal object BookRepositoryPersistence {
                     ) {
                         continue
                     }
-                    val reconstructed = reconstructOnlineBookFromCloud(obj, booksRootDirForOnline) ?: continue
+                    val reconstructed = reconstructOnlineBookFromCloud(
+                        remote = obj,
+                        booksRootDir = booksRootDirForOnline,
+                        deletedBookmarkTombstones = mergedBookmarkTombstones,
+                    ) ?: continue
                     if (reconstructed.id in liveBookIds) continue
                     val reconstructedRemovedAt = recentRemovedTombstoneKeysForBook(reconstructed)
                         .mapNotNull { mergedRecentRemoved[it] }
@@ -1221,6 +1286,18 @@ internal object BookRepositoryPersistence {
         val recentRemovedChanged = finalRecentRemoved != localRecentRemovedTombstones
         val hiddenBookIdsChanged = nextHiddenBookIds != localRecentHiddenBookIds
 
+        // Clear any stale bookmark tombstone if a surviving live bookmark has a strictly newer timestamp.
+        for (liveBook in books) {
+            for (bm in liveBook.bookmarks) {
+                val tombTs = mergedBookmarkTombstones[bm.id]
+                if (tombTs != null && bm.createdAtMillis > tombTs) {
+                    mergedBookmarkTombstones.remove(bm.id)
+                }
+            }
+        }
+        val finalBookmarkTombstones = pruneDeletedBookTombstones(mergedBookmarkTombstones)
+        val bookmarkTombstonesChanged = finalBookmarkTombstones != localDeletedBookmarkTombstones
+
         return CloudSyncMergeResult(
             shelves = shelves,
             shelvesChanged = shelvesChanged,
@@ -1262,6 +1339,8 @@ internal object BookRepositoryPersistence {
             remoteFontsToHydrate = remoteFontsToHydrate,
             deletedFontTombstones = finalFontTombstones,
             deletedFontTombstonesChanged = fontTombstonesChanged,
+            deletedBookmarkTombstones = finalBookmarkTombstones,
+            deletedBookmarkTombstonesChanged = bookmarkTombstonesChanged,
             shouldApplyRemoteAppFont = shouldApplyRemoteAppFont,
             pendingRemoteAppFontCloudKey = pendingRemoteAppFontCloudKey,
             pendingRemoteAppFontName = pendingRemoteAppFontName,
@@ -1421,6 +1500,88 @@ internal object BookRepositoryPersistence {
         }
         if (changed) {
             saveDeletedFontTombstones(repo, existing)
+        }
+    }
+
+    private val deletedBookmarkTombstonesLock = Any()
+
+    fun loadDeletedBookmarkTombstones(repo: BookRepository): Map<String, Long> {
+        return synchronized(deletedBookmarkTombstonesLock) {
+            val file = File(repo.rootDir, BookRepository.DELETED_CLOUD_BOOKMARKS_FILE_NAME)
+            if (!file.exists() || !file.isFile) {
+                emptyMap()
+            } else {
+                runCatching {
+                    val obj = JSONObject(file.readText(Charsets.UTF_8))
+                    val raw = LinkedHashMap<String, Long>()
+                    val keys = obj.keys()
+                    while (keys.hasNext()) {
+                        val k = keys.next().trim()
+                        val ts = obj.optLong(k, 0L)
+                        if (k.isNotEmpty() && ts > 0L) {
+                            raw[k] = ts
+                        }
+                    }
+                    pruneDeletedBookTombstones(raw)
+                }.getOrElse { emptyMap() }
+            }
+        }
+    }
+
+    fun saveDeletedBookmarkTombstones(repo: BookRepository, tombstones: Map<String, Long>) {
+        synchronized(deletedBookmarkTombstonesLock) {
+            val file = File(repo.rootDir, BookRepository.DELETED_CLOUD_BOOKMARKS_FILE_NAME)
+            val pruned = pruneDeletedBookTombstones(tombstones)
+            if (pruned.isEmpty()) {
+                runCatching { if (file.exists()) file.delete() }
+                return
+            }
+            val obj = JSONObject()
+            for ((k, ts) in pruned) {
+                obj.put(k, ts)
+            }
+            writeTextAtomically(file, obj.toString())
+        }
+    }
+
+    fun recordDeletedBookmarkTombstones(
+        repo: BookRepository,
+        deletedBookmarks: List<com.squartor.reader.model.BookBookmark>,
+        deletedAtMillis: Long = System.currentTimeMillis(),
+    ): Map<String, Long> {
+        if (deletedBookmarks.isEmpty()) return loadDeletedBookmarkTombstones(repo)
+        return synchronized(deletedBookmarkTombstonesLock) {
+            val merged = LinkedHashMap<String, Long>(loadDeletedBookmarkTombstones(repo))
+            for (bm in deletedBookmarks) {
+                val id = bm.id.trim()
+                if (id.isEmpty()) continue
+                val effectiveTs = maxOf(deletedAtMillis, bm.createdAtMillis + 1L)
+                val prev = merged[id] ?: 0L
+                if (effectiveTs > prev) {
+                    merged[id] = effectiveTs
+                }
+            }
+            val pruned = pruneDeletedBookTombstones(merged, deletedAtMillis)
+            saveDeletedBookmarkTombstones(repo, pruned)
+            pruned
+        }
+    }
+
+    fun clearDeletedBookmarkTombstones(repo: BookRepository, bookmarkIds: Collection<String>) {
+        if (bookmarkIds.isEmpty()) return
+        synchronized(deletedBookmarkTombstonesLock) {
+            val existing = LinkedHashMap<String, Long>(loadDeletedBookmarkTombstones(repo))
+            if (existing.isEmpty()) return
+            var changed = false
+            for (rawId in bookmarkIds) {
+                val id = rawId.trim()
+                if (id.isNotEmpty() && existing.remove(id) != null) {
+                    changed = true
+                }
+            }
+            if (changed) {
+                saveDeletedBookmarkTombstones(repo, existing)
+            }
         }
     }
 
@@ -1594,6 +1755,7 @@ internal object BookRepositoryPersistence {
                     remote = remote,
                     isBackfillOrRestore = true,
                     booksRootDir = repo.booksRootDir,
+                    deletedBookmarkTombstones = loadDeletedBookmarkTombstones(repo),
                 )
                 val remoteStats = extractRemoteBookStats(remote, emptyMap())
                 if (remoteStats.isNotEmpty()) {

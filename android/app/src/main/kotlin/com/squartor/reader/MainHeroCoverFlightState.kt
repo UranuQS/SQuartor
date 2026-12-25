@@ -651,6 +651,7 @@ internal fun HeroCoverFlightDisplayLayer(
                                 height = cardHDp,
                                 cornerRadius = startCornerDp,
                                 showPlaceholderBacking = true,
+                                clipToShape = false,
                             ) {
                                 TypographicCoverPlaceholder(
                                     book = readerBook,
