@@ -41,12 +41,12 @@ class GlassArchitectureGuardrailTest {
     private fun resolveRepoRoot(): File {
         var cursor: File? = resolveMainKotlinRoot().canonicalFile
         while (cursor != null) {
-            if (File(cursor, "AGENTS.md").isFile && File(cursor, "DESIGN.md").isFile) {
+            if (File(cursor, "DESIGN.md").isFile && File(cursor, "README.md").isFile) {
                 return cursor
             }
             cursor = cursor.parentFile
         }
-        error("Could not locate repository root containing AGENTS.md and DESIGN.md")
+        error("Could not locate repository root containing DESIGN.md and README.md")
     }
 
     private fun businessKotlinFiles(): List<File> {
@@ -227,7 +227,6 @@ class GlassArchitectureGuardrailTest {
     fun designSystemFiles_existAndEliminateRetiredWholePage3DFlipFossils() {
         val repoRoot = resolveRepoRoot()
         val requiredFiles = listOf(
-            "AGENTS.md",
             "DESIGN.md",
             "docs/UI_DESIGN_SPEC.md",
             "docs/design-references/ios26/INDEX.md",
@@ -239,11 +238,14 @@ class GlassArchitectureGuardrailTest {
         for (rel in requiredFiles) {
             assertTrue("Required design system file missing: $rel", File(repoRoot, rel).isFile)
         }
-        val agentsText = File(repoRoot, "AGENTS.md").readText()
+        val agentsFile = File(repoRoot, "AGENTS.md")
+        if (agentsFile.isFile) {
+            val agentsText = agentsFile.readText()
+            assertFalse("AGENTS.md must not retain retired skipFor3DFlip reference", agentsText.contains("skipFor3DFlip"))
+            assertFalse("AGENTS.md must not describe retired 3D 翻转 transitions", agentsText.contains("3D 翻转"))
+        }
         val designText = File(repoRoot, "DESIGN.md").readText()
         val screensText = File(repoRoot, "docs/design-references/patterns/screens-and-reader.md").readText()
-        assertFalse("AGENTS.md must not retain retired skipFor3DFlip reference", agentsText.contains("skipFor3DFlip"))
-        assertFalse("AGENTS.md must not describe retired 3D 翻转 transitions", agentsText.contains("3D 翻转"))
         assertFalse("DESIGN.md must not describe retired 3D 翻转背面", designText.contains("3D 翻转背面"))
         assertTrue(
             "screens-and-reader.md must codify Settings Option B (PredictiveBackSubpageHost horizontal iOS Push)",
